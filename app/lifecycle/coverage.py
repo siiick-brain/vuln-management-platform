@@ -8,7 +8,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.enums import CompletionStatus, CoverageMode, IngestStatus
-from app.models import Finding, FindingLocation, LocationPresence, Release, Scan
+from app.models import (
+    EvidenceMark,
+    Finding,
+    FindingLocation,
+    LocationPresence,
+    Release,
+    Scan,
+    VerificationScan,
+)
 
 
 def in_scope(scan: Scan, ecosystem: str) -> bool:
@@ -62,6 +70,14 @@ def digest_evidence(
             .limit(1)
         ).first()
     )
+    covered, used = _coverage(scans, finding, locations)
+    return DigestEvidence(covered=covered, presence=presence, scan_ids=used)
+
+
+def _coverage(
+    scans: Sequence[Scan], finding: Finding, locations: Sequence[FindingLocation]
+) -> tuple[bool, list[uuid.UUID]]:
+    """Every location needs one applied, complete, in-scope scan that covers it."""
     qualifying = [
         s
         for s in scans
@@ -73,7 +89,24 @@ def digest_evidence(
         hits = [s.id for s in qualifying if covers_location(s, loc)]
         covered = covered and bool(hits)
         used.update(hits)
-    return DigestEvidence(covered=covered, presence=presence, scan_ids=sorted(used))
+    return covered, sorted(used)
+
+
+def cited_scans_cover(
+    session: Session,
+    finding: Finding,
+    locations: Sequence[FindingLocation],
+    verification_id: uuid.UUID,
+) -> bool:
+    """ADR-001 rule 3: only the scans a verification cites may vouch for it after a merge."""
+    scans = list(
+        session.scalars(
+            select(Scan)
+            .join(VerificationScan, VerificationScan.scan_id == Scan.id)
+            .where(VerificationScan.verification_id == verification_id)
+        )
+    )
+    return _coverage(scans, finding, locations)[0]
 
 
 def presence_after(
@@ -92,6 +125,73 @@ def presence_after(
         )
     ).scalars()
     return any(in_scope(s, finding.ecosystem) for s in rows)
+
+
+def refresh_mark(session: Session, finding: Finding) -> EvidenceMark | None:
+    """Bring the evidence high-water mark up to date. Caller holds the finding lock.
+
+    Reading the mark recomputes it from applied qualifying scans, so a scan that
+    became applied after its last batch was finalized is never missed.
+    """
+    rows = session.execute(
+        select(Scan, Release.sequence)
+        .join(Release, Release.id == Scan.release_id)
+        .where(
+            Scan.ingest_status == IngestStatus.applied,
+            Scan.id.in_(
+                select(LocationPresence.scan_id)
+                .join(FindingLocation, FindingLocation.id == LocationPresence.location_id)
+                .where(FindingLocation.finding_id == finding.id)
+            ),
+        )
+    ).all()
+    best = max(
+        (
+            (seq, s.applied_at or s.created_at, s.id)
+            for s, seq in rows
+            if in_scope(s, finding.ecosystem)
+        ),
+        default=None,
+    )
+    mark = session.get(EvidenceMark, finding.id)
+    if best is None:
+        return mark
+    if mark is None:
+        mark = EvidenceMark(finding_id=finding.id, release_sequence=best[0], scan_id=best[2])
+        session.add(mark)
+    elif (mark.release_sequence, mark.scan_id) != (best[0], best[2]):
+        mark.release_sequence, mark.scan_id = best[0], best[2]
+    return mark
+
+
+@dataclass(frozen=True)
+class PatchStatus:
+    fix_release_id: uuid.UUID
+    fixed_in_version: str | None
+    shipped: bool
+    shipped_release_id: uuid.UUID | None
+
+
+def patch_status(session: Session, finding: Finding) -> PatchStatus | None:
+    """Shipped once a built release (one with a digest) exists at or after the fix release.
+
+    A release registered ahead of time has no digest yet, so linking a fix to a
+    planned release reads as not shipped until that build exists.
+    """
+    if finding.fix_release_id is None:
+        return None
+    fix = session.get_one(Release, finding.fix_release_id)
+    shipped = session.scalars(
+        select(Release.id)
+        .where(
+            Release.asset_id == finding.asset_id,
+            Release.sequence >= fix.sequence,
+            Release.artifact_digest.is_not(None),
+        )
+        .order_by(Release.sequence)
+        .limit(1)
+    ).first()
+    return PatchStatus(fix.id, finding.fixed_in_version, shipped is not None, shipped)
 
 
 def verification_pending(session: Session, finding: Finding) -> bool:
