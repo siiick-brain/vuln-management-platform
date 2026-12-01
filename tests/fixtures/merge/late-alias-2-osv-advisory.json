@@ -1,0 +1,28 @@
+{
+ "results": [
+  {
+   "source": {
+    "path": "/srv/chroot/lib/apk/db/installed",
+    "type": "lockfile"
+   },
+   "packages": [
+    {
+     "package": {
+      "name": "openssl",
+      "version": "3.1.4-r2",
+      "ecosystem": "Alpine:v3.19",
+      "purl": "pkg:apk/alpine/openssl@3.1.4-r2"
+     },
+     "vulnerabilities": [
+      {
+       "id": "SYNTH-OPENSSL-0001",
+       "aliases": [
+        "CVE-2024-0727"
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

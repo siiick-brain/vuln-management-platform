@@ -1,0 +1,45 @@
+{
+ "SchemaVersion": 2,
+ "Trivy": {
+  "Version": "0.77.0"
+ },
+ "ArtifactName": "registry.example/app:1.0",
+ "ArtifactType": "container_image",
+ "Metadata": {},
+ "Results": [
+  {
+   "Target": "registry.example/app:1.0 (ubuntu 22.04)",
+   "Class": "os-pkgs",
+   "Type": "ubuntu",
+   "Packages": [
+    {
+     "ID": "openssl@3.0.2-0ubuntu1.10",
+     "Name": "openssl",
+     "SrcName": "openssl",
+     "Version": "3.0.2-0ubuntu1.10"
+    }
+   ],
+   "Vulnerabilities": [
+    {
+     "VulnerabilityID": "CVE-2023-0464",
+     "PkgID": "openssl@3.0.2-0ubuntu1.10",
+     "PkgName": "openssl",
+     "PkgIdentifier": {
+      "PURL": "pkg:deb/ubuntu/openssl@3.0.2-0ubuntu1.10?arch=amd64&distro=ubuntu-22.04"
+     },
+     "InstalledVersion": "3.0.2-0ubuntu1.10",
+     "Severity": "HIGH",
+     "Layer": {
+      "DiffID": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+     },
+     "CVSS": {
+      "nvd": {
+       "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+       "V3Score": 7.5
+      }
+     }
+    }
+   ]
+  }
+ ]
+}
