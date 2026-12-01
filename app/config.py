@@ -1,7 +1,8 @@
+import os
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -28,6 +29,14 @@ class Settings(BaseSettings):
         "exposure": 0.10,
         "data_sensitivity": 0.05,
     }
+
+    @model_validator(mode="after")
+    def _no_fault_injection_outside_demo(self) -> Self:
+        # A fault hook kills the apply worker on purpose; in production that is an outage.
+        faults = sorted(k for k in os.environ if k.upper().startswith("FAULT_"))
+        if faults and self.app_env not in ("demo", "test"):
+            raise ValueError(f"{', '.join(faults)} set while APP_ENV is {self.app_env}")
+        return self
 
 
 @lru_cache
