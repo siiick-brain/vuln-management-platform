@@ -171,7 +171,6 @@ class Finding(Base):
     purl_identity: Mapped[str] = mapped_column(String(512))
     ecosystem: Mapped[str] = mapped_column(String(32))
     status: Mapped[FindingState] = mapped_column(_enum(FindingState))
-    verification_pending: Mapped[bool] = mapped_column(default=False)
     assignee_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     fix_release_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("releases.id"))
     fixed_in_version: Mapped[str | None] = mapped_column(String(128))

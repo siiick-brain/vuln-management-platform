@@ -1,10 +1,15 @@
-"""OpenAPI contract stubs. Each handler returns 501 until it is implemented."""
+"""OpenAPI contract stubs. Each handler returns 501 until it is implemented.
+
+Every route requires an API key; the role shown is the minimum.
+"""
 
 import uuid
 from typing import Annotated, Any, Literal, NoReturn
 
-from fastapi import APIRouter, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
+from app.auth import Principal, require
+from app.enums import Role
 from app.lifecycle.states import FindingState
 from app.schemas import (
     AbandonIn,
@@ -41,6 +46,9 @@ router = APIRouter()
 Id = Annotated[uuid.UUID, Path()]
 Limit = Annotated[int, Query(ge=1, le=200)]
 Cursor = Annotated[str | None, Query(max_length=512)]
+Viewer = Annotated[Principal, Depends(require(Role.viewer))]
+Analyst = Annotated[Principal, Depends(require(Role.analyst))]
+Admin = Annotated[Principal, Depends(require(Role.admin))]
 
 
 def _errors(*codes: int) -> dict[int | str, dict[str, Any]]:
@@ -59,19 +67,24 @@ def _todo() -> NoReturn:
 
 
 @router.post("/assets", response_model=AssetOut, status_code=201, tags=["assets"], responses=COMMON)
-def create_asset(body: AssetIn) -> AssetOut:
+def create_asset(p: Admin, body: AssetIn) -> AssetOut:
     _todo()
 
 
 @router.get("/assets", response_model=Page[AssetOut], tags=["assets"], responses=COMMON)
-def list_assets(limit: Limit = 50, cursor: Cursor = None) -> Page[AssetOut]:
+def list_assets(p: Viewer, limit: Limit = 50, cursor: Cursor = None) -> Page[AssetOut]:
     _todo()
 
 
 @router.get("/assets/{asset_id}/components", response_model=Page[ComponentOut], tags=["assets"])
 def list_components(
-    asset_id: Id, release_id: uuid.UUID | None = None, limit: Limit = 50, cursor: Cursor = None
+    p: Viewer,
+    asset_id: Id,
+    release_id: uuid.UUID | None = None,
+    limit: Limit = 50,
+    cursor: Cursor = None,
 ) -> Page[ComponentOut]:
+    """What is in this asset, from its SBOM uploads."""
     _todo()
 
 
@@ -82,12 +95,14 @@ def list_components(
     tags=["releases"],
     responses=COMMON | WRITE,
 )
-def create_release(asset_id: Id, body: ReleaseIn) -> ReleaseOut:
+def create_release(p: Analyst, asset_id: Id, body: ReleaseIn) -> ReleaseOut:
     _todo()
 
 
 @router.get("/assets/{asset_id}/releases", response_model=Page[ReleaseOut], tags=["releases"])
-def list_releases(asset_id: Id, limit: Limit = 50, cursor: Cursor = None) -> Page[ReleaseOut]:
+def list_releases(
+    p: Viewer, asset_id: Id, limit: Limit = 50, cursor: Cursor = None
+) -> Page[ReleaseOut]:
     _todo()
 
 
@@ -100,8 +115,9 @@ def list_releases(asset_id: Id, limit: Limit = 50, cursor: Cursor = None) -> Pag
     summary="Upload a Trivy, OSV-Scanner or CycloneDX JSON report as the raw request body",
 )
 def upload_scan(
+    p: Analyst,
     asset_id: uuid.UUID,
-    release: Annotated[str, Query(min_length=1, max_length=200)],
+    release: Annotated[str, Query(min_length=1, max_length=200, pattern=r"^[\w.\-/:@ ]+$")],
     report_format: Annotated[Literal["trivy", "osv", "cyclonedx"], Query(alias="format")],
     artifact_digest: Annotated[str | None, Query(pattern=r"^sha256:[0-9a-f]{64}$")] = None,
 ) -> ScanOut:
@@ -109,17 +125,18 @@ def upload_scan(
 
 
 @router.get("/scans/{scan_id}", response_model=ScanOut, tags=["scans"], responses=COMMON)
-def get_scan(scan_id: Id) -> ScanOut:
+def get_scan(p: Viewer, scan_id: Id) -> ScanOut:
     _todo()
 
 
 @router.post("/scans/{scan_id}/abandon", response_model=ScanOut, tags=["scans"], responses=WRITE)
-def abandon_scan(scan_id: Id, body: AbandonIn) -> ScanOut:
+def abandon_scan(p: Admin, scan_id: Id, body: AbandonIn) -> ScanOut:
     _todo()
 
 
 @router.get("/findings", response_model=Page[FindingOut], tags=["findings"], responses=COMMON)
 def list_findings(
+    p: Viewer,
     status: FindingState | Literal["open"] | None = None,
     asset_id: uuid.UUID | None = None,
     min_score: Annotated[float | None, Query(ge=0, le=100)] = None,
@@ -133,7 +150,7 @@ def list_findings(
 @router.get(
     "/findings/{finding_id}", response_model=FindingOut, tags=["findings"], responses=MERGED_READ
 )
-def get_finding(finding_id: Id) -> FindingOut:
+def get_finding(p: Viewer, finding_id: Id) -> FindingOut:
     _todo()
 
 
@@ -144,7 +161,7 @@ def get_finding(finding_id: Id) -> FindingOut:
     responses=MERGED_READ,
 )
 def list_observations(
-    finding_id: Id, limit: Limit = 50, cursor: Cursor = None
+    p: Viewer, finding_id: Id, limit: Limit = 50, cursor: Cursor = None
 ) -> Page[ObservationOut]:
     _todo()
 
@@ -155,7 +172,7 @@ def list_observations(
     tags=["findings"],
     responses=MERGED_READ,
 )
-def list_locations(finding_id: Id) -> list[LocationOut]:
+def list_locations(p: Viewer, finding_id: Id) -> list[LocationOut]:
     _todo()
 
 
@@ -165,7 +182,7 @@ def list_locations(finding_id: Id) -> list[LocationOut]:
     tags=["findings"],
     responses=MERGED_READ,
 )
-def get_score(finding_id: Id, history: bool = False) -> ScoreOut:
+def get_score(p: Viewer, finding_id: Id, history: bool = False) -> ScoreOut:
     _todo()
 
 
@@ -175,35 +192,35 @@ def get_score(finding_id: Id, history: bool = False) -> ScoreOut:
     tags=["findings"],
     responses=MERGED_READ,
 )
-def list_events(finding_id: Id) -> list[LifecycleEventOut]:
+def list_events(p: Viewer, finding_id: Id) -> list[LifecycleEventOut]:
     _todo()
 
 
 @router.post(
     "/findings/{finding_id}/assign", response_model=FindingOut, tags=["triage"], responses=WRITE
 )
-def assign(finding_id: Id, body: AssignIn) -> FindingOut:
+def assign(p: Analyst, finding_id: Id, body: AssignIn) -> FindingOut:
     _todo()
 
 
 @router.post(
     "/findings/{finding_id}/fix", response_model=FindingOut, tags=["triage"], responses=WRITE
 )
-def link_fix(finding_id: Id, body: FixIn) -> FindingOut:
+def link_fix(p: Analyst, finding_id: Id, body: FixIn) -> FindingOut:
     _todo()
 
 
 @router.delete(
     "/findings/{finding_id}/fix", response_model=FindingOut, tags=["triage"], responses=WRITE
 )
-def withdraw_fix(finding_id: Id) -> FindingOut:
+def withdraw_fix(p: Analyst, finding_id: Id) -> FindingOut:
     _todo()
 
 
 @router.post(
     "/findings/{finding_id}/dismiss", response_model=FindingOut, tags=["triage"], responses=WRITE
 )
-def dismiss(finding_id: Id, body: DismissIn) -> FindingOut:
+def dismiss(p: Analyst, finding_id: Id, body: DismissIn) -> FindingOut:
     _todo()
 
 
@@ -213,26 +230,26 @@ def dismiss(finding_id: Id, body: DismissIn) -> FindingOut:
     tags=["triage"],
     responses=WRITE,
 )
-def accept_risk(finding_id: Id, body: AcceptRiskIn) -> FindingOut:
+def accept_risk(p: Admin, finding_id: Id, body: AcceptRiskIn) -> FindingOut:
     _todo()
 
 
 @router.post(
     "/findings/{finding_id}/revoke", response_model=FindingOut, tags=["triage"], responses=WRITE
 )
-def revoke(finding_id: Id) -> FindingOut:
+def revoke(p: Analyst, finding_id: Id) -> FindingOut:
     _todo()
 
 
 @router.put(
     "/findings/{finding_id}/impact", response_model=FindingOut, tags=["triage"], responses=WRITE
 )
-def set_impact(finding_id: Id, body: ImpactIn) -> FindingOut:
+def set_impact(p: Analyst, finding_id: Id, body: ImpactIn) -> FindingOut:
     _todo()
 
 
 @router.post("/findings/{finding_id}/notes", status_code=201, tags=["triage"], responses=WRITE)
-def add_note(finding_id: Id, body: NoteIn) -> None:
+def add_note(p: Analyst, finding_id: Id, body: NoteIn) -> None:
     _todo()
 
 
@@ -248,7 +265,7 @@ def add_note(finding_id: Id, body: NoteIn) -> None:
         "release_not_eligible, verifier_is_assignee, invalid_transition."
     ),
 )
-def verify(finding_id: Id, body: VerifyIn) -> VerificationOut:
+def verify(p: Analyst, finding_id: Id, body: VerifyIn) -> VerificationOut:
     _todo()
 
 
@@ -258,24 +275,25 @@ def verify(finding_id: Id, body: VerifyIn) -> VerificationOut:
     tags=["verification"],
     responses=MERGED_READ,
 )
-def list_verifications(finding_id: Id) -> list[VerificationOut]:
+def list_verifications(p: Viewer, finding_id: Id) -> list[VerificationOut]:
     _todo()
 
 
 @router.post(
     "/score-jobs", response_model=ScoreJobOut, status_code=202, tags=["scoring"], responses=WRITE
 )
-def start_score_job() -> ScoreJobOut:
+def start_score_job(p: Admin) -> ScoreJobOut:
     _todo()
 
 
 @router.get("/score-jobs/{job_id}", response_model=ScoreJobOut, tags=["scoring"])
-def get_score_job(job_id: Id) -> ScoreJobOut:
+def get_score_job(p: Viewer, job_id: Id) -> ScoreJobOut:
     _todo()
 
 
 @router.get("/reports/releases", response_model=list[ReleaseReportRow], tags=["reports"])
 def release_report(
+    p: Viewer,
     asset_id: uuid.UUID | None = None,
     report_format: Annotated[Literal["json", "csv", "md"], Query(alias="format")] = "json",
 ) -> list[ReleaseReportRow]:
@@ -285,22 +303,22 @@ def release_report(
 @router.post(
     "/api-keys", response_model=ApiKeyCreatedOut, status_code=201, tags=["auth"], responses=WRITE
 )
-def create_api_key(body: ApiKeyIn) -> ApiKeyCreatedOut:
+def create_api_key(p: Admin, body: ApiKeyIn) -> ApiKeyCreatedOut:
     _todo()
 
 
 @router.get("/api-keys", response_model=list[ApiKeyOut], tags=["auth"])
-def list_api_keys() -> list[ApiKeyOut]:
+def list_api_keys(p: Admin) -> list[ApiKeyOut]:
     _todo()
 
 
 @router.post(
     "/api-keys/{key_id}/rotate", response_model=ApiKeyCreatedOut, tags=["auth"], responses=WRITE
 )
-def rotate_api_key(key_id: Id) -> ApiKeyCreatedOut:
+def rotate_api_key(p: Admin, key_id: Id) -> ApiKeyCreatedOut:
     _todo()
 
 
 @router.delete("/api-keys/{key_id}", status_code=204, tags=["auth"], responses=WRITE)
-def revoke_api_key(key_id: Id) -> None:
+def revoke_api_key(p: Admin, key_id: Id) -> None:
     _todo()

@@ -122,3 +122,11 @@ Every outcome writes a lifecycle event of kind `merge` naming the merge record a
 - `tests/triage/test_merge_carry_over.py` (fix link, dismissals, risk_accepted, assignee)
 - `tests/lifecycle/test_merge_verification.py` (rule 3)
 - `tests/api/test_merged_id_responses.py` (308 and 409)
+
+## Amendment (contracts-v2): location of OS packages
+
+Trivy and OSV-Scanner report no file path for OS packages, only the image layer. Layer digests change in every release, so a layer-keyed location would make the same installed package look like a new copy in each release. That would break release-over-release presence tracking and turn every rebuild into a "new location" reopen.
+
+For deb, rpm and apk packages, the location path is the package manager database (`/var/lib/dpkg/status`, `/var/lib/rpm`, `/lib/apk/db/installed`). Both scanners agree on it, and it stays the same across releases. The layer is still kept on the location row. Language packages keep the path the scanner reports. A record with neither path nor layer gets the empty location, which only a complete `whole_artifact` scan can cover (ADR-006).
+
+Rejected: keying OS package locations by layer, for the reason above. Rejected: one location per binary package (`libssl3` and `libcrypto3`), because both come from one source package and are fixed together.
