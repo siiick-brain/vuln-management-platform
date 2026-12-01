@@ -18,6 +18,16 @@ class Settings(BaseSettings):
     upload_max_depth: int = Field(default=64, gt=0)
     ingest_batch_size: int = Field(default=1000, gt=0)
     lock_timeout_ms: int = Field(default=5000, gt=0)
+    feeds_dir: str = "data/feeds"
+    score_version: str = "2026.1"
+    score_weights: dict[str, float] = {
+        "severity": 0.35,
+        "epss": 0.20,
+        "kev": 0.15,
+        "asset_criticality": 0.15,
+        "exposure": 0.10,
+        "data_sensitivity": 0.05,
+    }
 
 
 @lru_cache
