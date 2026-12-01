@@ -64,7 +64,7 @@ def test_alias_arriving_last_links_two_findings(
     assert merged.status == FindingState.duplicate and merged.merged_into_id == first_id
     record = db.scalars(select(MergeRecord).where(MergeRecord.merged_id == second_id)).one()
     assert record.survivor_id == first_id
-    # Both histories are still there, untouched, and the merge is on record.
+    # Both histories are untouched and the merge itself is on record.
     for fid, ids in events_before.items():
         now = [
             e.id for e in db.scalars(select(LifecycleEvent).where(LifecycleEvent.finding_id == fid))
