@@ -6,12 +6,20 @@ import pytest
 # Must run before app.config is imported anywhere so the cached settings see it.
 os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///./test.sqlite3")
 os.environ.setdefault("APP_ENV", "test")
+os.environ.setdefault("FEEDS_DIR", "tests/fixtures/feeds")
+os.environ.setdefault("API_KEY_PEPPER", "test-only-pepper-not-a-secret")
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Engine
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, delete
+from sqlalchemy.orm import Session
 
-from app.db import get_engine
+from app.auth import issue_key
+from app.db import Base, get_engine
+from app.enums import Role
+from app.main import create_app
+from app.models import User
 
 
 def is_postgres() -> bool:
@@ -35,3 +43,31 @@ def engine(alembic_cfg: Config) -> Iterator[Engine]:
     command.downgrade(alembic_cfg, "base")
     command.upgrade(alembic_cfg, "head")
     yield get_engine()
+
+
+@pytest.fixture
+def db(engine: Engine) -> Iterator[Session]:
+    """Empty every table first so each test starts from a known state."""
+    with Session(engine) as s:
+        for table in reversed(Base.metadata.sorted_tables):
+            s.execute(delete(table))
+        s.commit()
+        yield s
+
+
+@pytest.fixture
+def client(db: Session) -> TestClient:
+    return TestClient(create_app())
+
+
+@pytest.fixture
+def make_user(db: Session):  # type: ignore[no-untyped-def]
+    def make(name: str, role: Role) -> tuple[User, dict[str, str]]:
+        user = User(name=name, role=role)
+        db.add(user)
+        db.flush()
+        _, key = issue_key(db, user, role)
+        db.commit()
+        return user, {"X-API-Key": key}
+
+    return make
