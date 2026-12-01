@@ -1,0 +1,71 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy app
+
+  portable:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        db: [sqlite, postgres]
+    services:
+      postgres:
+        image: postgres:16.16-alpine
+        env:
+          POSTGRES_USER: vmp
+          POSTGRES_PASSWORD: vmp-ci-only
+          POSTGRES_DB: vmp
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U vmp" --health-interval 2s --health-retries 30
+    env:
+      APP_ENV: test
+      DATABASE_URL: ${{ matrix.db == 'postgres' && 'postgresql+psycopg://vmp:vmp-ci-only@localhost:5432/vmp' || 'sqlite+pysqlite:///./ci.sqlite3' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: pytest -m portable
+
+  postgres_only:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16.16-alpine
+        env:
+          POSTGRES_USER: vmp
+          POSTGRES_PASSWORD: vmp-ci-only
+          POSTGRES_DB: vmp
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U vmp" --health-interval 2s --health-retries 30
+    env:
+      APP_ENV: test
+      DATABASE_URL: postgresql+psycopg://vmp:vmp-ci-only@localhost:5432/vmp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: pytest -m postgres_only
