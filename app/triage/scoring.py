@@ -25,6 +25,7 @@ from app.models import (
     Component,
     Finding,
     FindingAlias,
+    FindingLocation,
     Observation,
     ScoreHistory,
     ScoreVersion,
@@ -142,9 +143,9 @@ def build_inputs(session: Session, finding: Finding) -> ScoreInputs:
         session.scalars(select(FindingAlias.alias).where(FindingAlias.finding_id == finding.id))
     )
     feeds = load_feeds()
-    epss = max(
-        (feeds.epss[a] for a in aliases if a in feeds.epss), key=lambda e: e.date, default=None
-    )
+    # Newest EPSS date wins; the alias breaks ties so the pick never depends on row order.
+    dated = sorted((feeds.epss[a].date, a) for a in aliases if a in feeds.epss)
+    epss = feeds.epss[dated[-1][1]] if dated else None
     kev_dates = sorted(feeds.kev[a] for a in aliases if a in feeds.kev)
     cvss: dict[str, Any] | None = None
     severity: str | None = None
@@ -157,21 +158,7 @@ def build_inputs(session: Session, finding: Finding) -> ScoreInputs:
         if cvss is None and c and c.get("base") is not None:
             cvss = c
         severity = severity or sev
-    scopes = set(
-        session.scalars(
-            select(Component.dependency_scope).where(
-                Component.asset_id == finding.asset_id,
-                Component.purl_identity == finding.purl_identity,
-            )
-        )
-    )
-    # Only inventory that is dev-only everywhere lowers the score; unknown scores like runtime.
-    if DependencyScope.runtime in scopes:
-        scope = DependencyScope.runtime
-    elif scopes == {DependencyScope.dev_only}:
-        scope = DependencyScope.dev_only
-    else:
-        scope = DependencyScope.unknown
+    scope, install = package_context(session, finding)
     return ScoreInputs(
         cvss_vector=cvss.get("vector") if cvss else None,
         cvss_version=cvss.get("version") if cvss else None,
@@ -186,8 +173,50 @@ def build_inputs(session: Session, finding: Finding) -> ScoreInputs:
         exposure=asset.exposure,
         data_sensitivity=asset.data_sensitivity,
         dependency_scope=scope,
-        install_state=InstallState.unknown,
+        install_state=install,
     )
+
+
+def package_context(session: Session, finding: Finding) -> tuple[DependencyScope, InstallState]:
+    """SBOM evidence per location of the finding (ADR-004).
+
+    A location with no SBOM component counts as unknown, and unknown never lowers the
+    score. So dev-only or declared-not-installed applies only when every location says
+    so. That is also why a runtime copy merged into a dev-only finding raises its score.
+    """
+    keys = set(
+        session.scalars(
+            select(FindingLocation.location_key).where(FindingLocation.finding_id == finding.id)
+        )
+    )
+    by_key: dict[str, set[tuple[DependencyScope, InstallState]]] = {k: set() for k in keys}
+    for key, dep, inst in session.execute(
+        select(Component.location_key, Component.dependency_scope, Component.install_state).where(
+            Component.asset_id == finding.asset_id,
+            Component.purl_identity == finding.purl_identity,
+            Component.location_key.in_(keys),
+        )
+    ):
+        by_key[key].add((dep, inst))
+    if not by_key or any(not v for v in by_key.values()):
+        return DependencyScope.unknown, InstallState.unknown
+    deps = {d for v in by_key.values() for d, _ in v}
+    insts = {i for v in by_key.values() for _, i in v}
+    scope = (
+        DependencyScope.runtime
+        if DependencyScope.runtime in deps
+        else DependencyScope.dev_only
+        if deps == {DependencyScope.dev_only}
+        else DependencyScope.unknown
+    )
+    install = (
+        InstallState.installed
+        if InstallState.installed in insts
+        else InstallState.declared_not_installed
+        if insts == {InstallState.declared_not_installed}
+        else InstallState.unknown
+    )
+    return scope, install
 
 
 def rescore(session: Session, finding: Finding, *, merged: bool = False) -> bool:
