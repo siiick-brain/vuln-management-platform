@@ -1,9 +1,13 @@
 """Scan ingestion: validate everything first, then apply in per-batch transactions (ADR-007)."""
 
 import hashlib
+import io
 import json
+import os
 import uuid
 from collections import defaultdict
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
 from typing import BinaryIO, Literal
 
@@ -16,7 +20,7 @@ from app.audit import audit
 from app.auth import Principal
 from app.config import get_settings
 from app.db import utcnow
-from app.enums import IngestStatus
+from app.enums import CoverageMode, EventKind, IngestStatus, Role
 from app.errors import AppError
 from app.ingest.cyclonedx import CycloneDxParser, SbomComponent
 from app.ingest.osv import OsvParser
@@ -29,6 +33,7 @@ from app.models import (
     Component,
     Finding,
     FindingLocation,
+    LifecycleEvent,
     LocationPresence,
     Observation,
     RawReport,
@@ -40,9 +45,18 @@ from app.triage.matching import match_record
 from app.triage.scoring import rescore
 
 Format = Literal["trivy", "osv", "cyclonedx"]
+Parser = TrivyParser | OsvParser | CycloneDxParser
+_MEDIA_TYPES: dict[str, Format] = {
+    "application/vnd.trivy+json": "trivy",
+    "application/vnd.osv+json": "osv",
+    "application/vnd.cyclonedx+json": "cyclonedx",
+}
+_UNFINISHED = (IngestStatus.pending, IngestStatus.applying)
+# Exit status of an apply worker stopped by FAULT_CRASH_AFTER_REOPEN_BATCH (EX_SOFTWARE).
+FAULT_EXIT_CODE = 70
 
 
-def _parser(fmt: Format) -> TrivyParser | OsvParser | CycloneDxParser:
+def _parser(fmt: Format) -> Parser:
     s = get_settings()
     if fmt == "trivy":
         return TrivyParser(s.upload_max_records, s.upload_max_depth)
@@ -74,6 +88,41 @@ def _audit_now(
         **detail,
     )
     session.commit()
+
+
+def _check_record(r: NormalizedRecord) -> None:
+    """Reject values the columns cannot hold, so a long field fails validation, not apply."""
+    limits = (
+        (r.vuln_id, 128),
+        (r.package_name, 512),
+        (r.package_version, 256),
+        (r.purl, 1024),
+        (r.path, 1024),
+        (r.layer, 80),
+        *((a, 128) for a in r.aliases),
+    )
+    if any(v is not None and len(v) > n for v, n in limits):
+        raise ValueError(f"a field of record {r.raw_pointer} is too long")
+    if r.purl:
+        purls.parse(r.purl)
+
+
+def _validate(parser: Parser, body: BinaryIO) -> tuple[ReportMeta, int]:
+    """Parse the whole report once without keeping it, so nothing is written for a bad one."""
+    meta = parser.read_meta(body)
+    if len(meta.scanner_name) > 64 or len(meta.scanner_version) > 64:
+        raise ValueError("scanner name or version is too long")
+    count = 0
+    if isinstance(parser, CycloneDxParser):
+        for c in parser.iter_components(body):
+            count += 1
+            if len(c.purl) > 1024 or len(c.name) > 512 or len(c.version or "") > 256:
+                raise ValueError("a component field is too long")
+    else:
+        for r in parser.iter_records(body):
+            count += 1
+            _check_record(r)
+    return meta, count
 
 
 def _release(
@@ -119,7 +168,7 @@ def _release(
     return rel
 
 
-def ingest(
+def accept(
     session: Session,
     *,
     asset_id: uuid.UUID,
@@ -130,21 +179,16 @@ def ingest(
     content_hash: str,
     digest: str | None,
     p: Principal,
-) -> tuple[Scan, bool]:
+) -> tuple[Scan, bool, Parser]:
+    """Validate the report and record the scan as pending with its raw bytes.
+
+    Returns the scan, whether it already existed and the parser that read it.
+    """
     if session.get(Asset, asset_id) is None:
         raise AppError(404, "not_found", "asset not found")
     parser = _parser(fmt)
     try:
-        meta = parser.read_meta(body)
-        records: list[NormalizedRecord] = []
-        components: list[SbomComponent] = []
-        if isinstance(parser, CycloneDxParser):
-            components = list(parser.iter_components(body))
-        else:
-            records = list(parser.iter_records(body))
-        for r in records:
-            if r.purl:
-                purls.parse(r.purl)
+        meta, count = _validate(parser, body)
     except ValueError as exc:
         _audit_now(session, "scan.reject", None, p, "rejected", reason="invalid_report", format=fmt)
         raise AppError(422, "invalid_report", str(exc)) from exc
@@ -167,13 +211,19 @@ def ingest(
             )
         digest = existing
     release = _release(session, asset_id, release_name, digest, p)
-    scan, replay = _create_scan(
-        session, asset_id, release, digest, meta, content_hash, len(records) + len(components)
-    )
+    scan, replay = _create_scan(session, asset_id, release, digest, meta, content_hash, count)
     if replay:
-        audit(session, "scan.replay", "scan", scan.id, user_id=p.user_id, key_id=p.key_id)
+        audit(
+            session,
+            "scan.replay",
+            "scan",
+            scan.id,
+            user_id=p.user_id,
+            key_id=p.key_id,
+            ingest_status=scan.ingest_status.value,
+        )
         session.commit()
-        return scan, True
+        return scan, True, parser
     body.seek(0)
     session.add(
         RawReport(
@@ -183,7 +233,6 @@ def ingest(
             size_bytes=size,
         )
     )
-    scan.ingest_status = IngestStatus.applying
     audit(
         session,
         "scan.upload",
@@ -193,16 +242,43 @@ def ingest(
         key_id=p.key_id,
         format=fmt,
         release_id=release.id,
-        records=scan.record_count,
+        records=count,
+        # Misconfigurations stay in the raw report; they are not package findings.
+        failed_config_checks=parser.failed_config_checks
+        if isinstance(parser, TrivyParser)
+        else None,
     )
     session.commit()
-    if components:
-        _store_components(session, scan, release, components)
-    else:
-        apply(session, scan, release, records)
-    scan.ingest_status, scan.applied_at = IngestStatus.applied, utcnow()
-    session.commit()
-    return scan, False
+    return scan, False, parser
+
+
+def ingest(
+    session: Session,
+    *,
+    asset_id: uuid.UUID,
+    release_name: str,
+    fmt: Format,
+    body: BinaryIO,
+    size: int,
+    content_hash: str,
+    digest: str | None,
+    p: Principal,
+) -> tuple[Scan, bool]:
+    scan, replay, parser = accept(
+        session,
+        asset_id=asset_id,
+        release_name=release_name,
+        fmt=fmt,
+        body=body,
+        size=size,
+        content_hash=content_hash,
+        digest=digest,
+        p=p,
+    )
+    if scan.ingest_status in _UNFINISHED:
+        # A retry of a scan whose apply died finishes it; the bytes are identical by identity.
+        scan = apply_scan(session, scan.id, parser, body, p)
+    return scan, replay
 
 
 def _create_scan(
@@ -214,11 +290,13 @@ def _create_scan(
     content_hash: str,
     count: int,
 ) -> tuple[Scan, bool]:
+    # A report that does not say how much it covered is treated as covering no location.
+    mode = meta.scope.coverage_mode or CoverageMode.partial
     scope = asdict(meta.scope)
     scope.pop("coverage_mode")
     scope = {k: list(v) if v is not None else None for k, v in scope.items()}
     scope_hash = hashlib.sha256(
-        json.dumps({"mode": meta.scope.coverage_mode, **scope}, sort_keys=True).encode()
+        json.dumps({"mode": mode, **scope}, sort_keys=True).encode()
     ).hexdigest()
     values = dict(
         id=uuid.uuid4(),
@@ -227,7 +305,7 @@ def _create_scan(
         artifact_digest=digest,
         scanner_name=meta.scanner_name,
         scanner_version=meta.scanner_version,
-        coverage_mode=meta.scope.coverage_mode,
+        coverage_mode=mode,
         scope=scope,
         scope_hash=scope_hash,
         content_hash=content_hash,
@@ -244,7 +322,8 @@ def _create_scan(
     if new_id is not None:
         return session.get_one(Scan, new_id), False
     existing = session.scalars(
-        select(Scan).where(
+        select(Scan)
+        .where(
             Scan.asset_id == asset_id,
             Scan.release_id == release.id,
             Scan.artifact_digest == digest,
@@ -252,14 +331,125 @@ def _create_scan(
             Scan.scope_hash == scope_hash,
             Scan.content_hash == content_hash,
         )
+        .execution_options(populate_existing=True)
     ).one()
     return existing, True
 
 
-def apply(session: Session, scan: Scan, release: Release, records: list[NormalizedRecord]) -> None:
+@contextmanager
+def _apply_claim(session: Session, scan_id: uuid.UUID) -> Iterator[bool]:
+    """Yield whether this process may apply or abandon the scan.
+
+    A session-level advisory lock on a connection of its own outlives the per-batch
+    commits, and PostgreSQL drops it when a crashed worker's connection goes away,
+    so a stranded scan is claimable again without a timeout.
+    """
+    engine = session.get_bind().engine
+    if engine.dialect.name != "postgresql":
+        # SQLite allows one writer at a time and backs only development and portable tests.
+        yield True
+        return
+    key = int.from_bytes(scan_id.bytes[:8], "big", signed=True)
+    with engine.connect() as conn:
+        got = bool(conn.scalar(select(func.pg_try_advisory_lock(key))))
+        conn.commit()
+        try:
+            yield got
+        finally:
+            if got:
+                conn.scalar(select(func.pg_advisory_unlock(key)))
+                conn.commit()
+
+
+def apply_scan(
+    session: Session, scan_id: uuid.UUID, parser: Parser, body: BinaryIO, p: Principal | None
+) -> Scan:
+    """Apply a pending scan, or resume one from apply_cursor. A no-op if someone else is."""
+    with _apply_claim(session, scan_id) as claimed:
+        scan = session.get_one(Scan, scan_id, populate_existing=True)
+        if not claimed or scan.ingest_status not in _UNFINISHED:
+            return scan
+        resumed = scan.ingest_status == IngestStatus.applying
+        scan.ingest_status = IngestStatus.applying
+        session.commit()
+        release = session.get_one(Release, scan.release_id)
+        if isinstance(parser, CycloneDxParser):
+            _store_components(session, scan, release, parser.iter_components(body))
+        else:
+            _apply_records(session, scan, release, parser.iter_records(body))
+        scan.ingest_status, scan.applied_at = IngestStatus.applied, utcnow()
+        audit(
+            session,
+            "scan.applied",
+            "scan",
+            scan.id,
+            user_id=p.user_id if p else None,
+            key_id=p.key_id if p else None,
+            resumed=resumed,
+        )
+        session.commit()
+    return scan
+
+
+def resume(session: Session, scan_id: uuid.UUID) -> Scan:
+    """Finish applying a scan from its stored raw report (worker entry point)."""
+    scan = session.get(Scan, scan_id)
+    if scan is None:
+        raise AppError(404, "not_found", "scan not found")
+    raw = session.get(RawReport, scan_id)
+    if raw is None or raw.content is None or raw.media_type not in _MEDIA_TYPES:
+        raise AppError(409, "raw_report_unavailable", "the raw report of this scan is gone")
+    parser = _parser(_MEDIA_TYPES[raw.media_type])
+    return apply_scan(session, scan_id, parser, io.BytesIO(raw.content), None)
+
+
+def abandon_apply(session: Session, scan_id: uuid.UUID, reason: str, p: Principal) -> Scan:
+    """Give up on an unfinished apply (ADR-007 visibility rule 5).
+
+    Reopens already committed stay with their events because they were true
+    presence. Absence rows of the scan stay too but never count, since the scan
+    never becomes applied.
+    """
+    if p.role != Role.admin:
+        raise AppError(403, "forbidden", "abandoning an apply needs the admin role")
+    with _apply_claim(session, scan_id) as claimed:
+        scan = session.get(Scan, scan_id, populate_existing=True)
+        if scan is None:
+            raise AppError(404, "not_found", "scan not found")
+        if not claimed:
+            raise AppError(
+                409, "scan_in_progress", "a worker is applying this scan", retryable=True
+            )
+        if scan.ingest_status not in _UNFINISHED:
+            raise AppError(409, "invalid_state", f"scan is already {scan.ingest_status.value}")
+        before = scan.ingest_status
+        scan.ingest_status = IngestStatus.failed
+        audit(
+            session,
+            "scan.abandon",
+            "scan",
+            scan.id,
+            user_id=p.user_id,
+            key_id=p.key_id,
+            reason=reason,
+            ingest_status_before=before.value,
+            apply_cursor=scan.apply_cursor,
+        )
+        session.commit()
+    return scan
+
+
+def _apply_records(
+    session: Session, scan: Scan, release: Release, records: Iterable[NormalizedRecord]
+) -> None:
+    size = get_settings().ingest_batch_size
+    # shortcut: matched records wait in memory for their batch, bounded by upload_max_records;
+    # stage them in a table before raising that cap far beyond 200k.
     by_finding: dict[uuid.UUID, list[NormalizedRecord]] = defaultdict(list)
-    for r in records:
+    for n, r in enumerate(records, 1):
         by_finding[match_record(session, scan.asset_id, r, scan.scanner_name)].append(r)
+        if n % size == 0:
+            session.commit()
     session.commit()
     ids = set(by_finding)
     eco_scope = scan.scope.get("ecosystems")
@@ -275,7 +465,7 @@ def apply(session: Session, scan: Scan, release: Release, records: list[Normaliz
             )
         )
     ordered = sorted(i for i in ids if scan.apply_cursor is None or i > scan.apply_cursor)
-    size = get_settings().ingest_batch_size
+    crash_after_reopen = os.environ.get("FAULT_CRASH_AFTER_REOPEN_BATCH") == "1"
     for start in range(0, len(ordered), size):
         batch = ordered[start : start + size]
         for fid in batch:
@@ -287,6 +477,22 @@ def apply(session: Session, scan: Scan, release: Release, records: list[Normaliz
                 rescore(session, f)
         scan.apply_cursor = batch[-1]
         session.commit()
+        if crash_after_reopen and _reopened(session, scan.id, batch):
+            # Fault injection for the demo and tests only; startup refuses it elsewhere.
+            os._exit(FAULT_EXIT_CODE)
+
+
+def _reopened(session: Session, scan_id: uuid.UUID, batch: list[uuid.UUID]) -> bool:
+    return (
+        session.scalars(
+            select(LifecycleEvent.id).where(
+                LifecycleEvent.scan_id == scan_id,
+                LifecycleEvent.kind == EventKind.reopened,
+                LifecycleEvent.finding_id.in_(batch),
+            )
+        ).first()
+        is not None
+    )
 
 
 def _write_evidence(
@@ -366,15 +572,24 @@ def _write_evidence(
 
 
 def _store_components(
-    session: Session, scan: Scan, release: Release, comps: list[SbomComponent]
+    session: Session, scan: Scan, release: Release, comps: Iterable[SbomComponent]
 ) -> None:
-    seen: set[tuple[str, str]] = set()
+    """Inventory rows for "what is in this asset". Findings join them by purl identity."""
+    size = get_settings().ingest_batch_size
+    # A resumed SBOM apply skips what the crashed run already committed.
+    seen: set[tuple[str, str]] = {
+        (purl, key)
+        for purl, key in session.execute(
+            select(Component.purl, Component.location_key).where(Component.scan_id == scan.id)
+        )
+    }
+    added = 0
     for c in comps:
-        p = purls.parse(c.purl)
         key = location_key(c.location, None)
         if (c.purl, key) in seen:
             continue
         seen.add((c.purl, key))
+        p = purls.parse(c.purl)
         session.add(
             Component(
                 asset_id=scan.asset_id,
@@ -390,4 +605,7 @@ def _store_components(
                 install_state=c.install_state,
             )
         )
+        added += 1
+        if added % size == 0:
+            session.commit()
     session.commit()

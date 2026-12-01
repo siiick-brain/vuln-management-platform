@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.db import Base
 
+DIGEST_A = "sha256:" + "a" * 64
 DIGEST_B = "sha256:" + "b" * 64
 DIGEST_C = "sha256:" + "c" * 64
 
