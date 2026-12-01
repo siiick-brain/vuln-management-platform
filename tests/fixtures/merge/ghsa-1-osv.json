@@ -1,0 +1,28 @@
+{
+ "results": [
+  {
+   "source": {
+    "path": "/app/requirements.txt",
+    "type": "lockfile"
+   },
+   "packages": [
+    {
+     "package": {
+      "name": "example-lib",
+      "version": "1.0",
+      "ecosystem": "PyPI",
+      "purl": "pkg:pypi/example-lib@1.0"
+     },
+     "vulnerabilities": [
+      {
+       "id": "GHSA-aaaa-bbbb-cccc",
+       "aliases": [
+        "CVE-2024-1111"
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

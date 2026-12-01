@@ -67,15 +67,56 @@ def identity(p: Purl, source_name: str | None = None) -> str:
     return prefix + _norm_name(p.type, name)
 
 
+def from_name(ecosystem: str, name: str) -> Purl:
+    """A versionless purl for a record that carried only an ecosystem and a package name."""
+    if ecosystem == "maven" and ":" in name:
+        group, artifact = name.split(":", 1)
+        return Purl(ecosystem, group, artifact, None, {})
+    if ecosystem in {"npm", "golang"} and "/" in name:
+        ns, base = name.rsplit("/", 1)
+        return Purl(ecosystem, ns, base, None, {})
+    return Purl(ecosystem, None, name, None, {})
+
+
+_PEP440 = re.compile(
+    r"""^v?(?:(?P<epoch>[0-9]+)!)?(?P<release>[0-9]+(?:\.[0-9]+)*)
+    (?:[-_.]?(?P<pre_l>alpha|a|beta|b|preview|pre|c|rc)[-_.]?(?P<pre_n>[0-9]+)?)?
+    (?:-(?P<post_n1>[0-9]+)|[-_.]?(?P<post_l>post|rev|r)[-_.]?(?P<post_n2>[0-9]+)?)?
+    (?:[-_.]?(?P<dev_l>dev)[-_.]?(?P<dev_n>[0-9]+)?)?
+    (?:\+(?P<local>[a-z0-9]+(?:[-_.][a-z0-9]+)*))?$""",
+    re.VERBOSE | re.IGNORECASE,
+)
+_PRE = {"alpha": "a", "a": "a", "beta": "b", "b": "b"}
+
+
+def pep440(v: str) -> str:
+    """PEP 440 normal form. A string that is not a valid version is kept as reported."""
+    m = _PEP440.match(v.strip())
+    if not m:
+        return v
+    out = f"{int(m['epoch'])}!" if m["epoch"] and int(m["epoch"]) else ""
+    out += ".".join(str(int(x)) for x in m["release"].split("."))
+    if m["pre_l"]:
+        out += f"{_PRE.get(m['pre_l'].lower(), 'rc')}{int(m['pre_n'] or 0)}"
+    if m["post_n1"] or m["post_l"]:
+        out += f".post{int(m['post_n1'] or m['post_n2'] or 0)}"
+    if m["dev_l"]:
+        out += f".dev{int(m['dev_n'] or 0)}"
+    if m["local"]:
+        out += "+" + re.sub(r"[-_]", ".", m["local"].lower())
+    return out
+
+
 def normalize_version(p: Purl) -> str | None:
     v = p.version
     if v is None:
         return None
     if p.type in {"deb", "rpm"}:
-        epoch = p.qualifiers.get("epoch")
         if ":" in v:
             return v
-        return f"{epoch or 0}:{v}"
+        return f"{p.qualifiers.get('epoch') or 0}:{v}"
+    if p.type == "pypi":
+        return pep440(v)
     if p.type == "npm":
         return v.lstrip("v=")
     if p.type == "golang":

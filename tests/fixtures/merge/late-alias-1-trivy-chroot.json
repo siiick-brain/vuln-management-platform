@@ -1,0 +1,37 @@
+{
+ "SchemaVersion": 2,
+ "Trivy": {
+  "Version": "0.77.0"
+ },
+ "ArtifactName": "/srv/chroot",
+ "ArtifactType": "filesystem",
+ "Metadata": {},
+ "Results": [
+  {
+   "Target": "/srv/chroot (alpine 3.19.0)",
+   "Class": "os-pkgs",
+   "Type": "alpine",
+   "Packages": [
+    {
+     "ID": "libssl3@3.1.4-r2",
+     "Name": "libssl3",
+     "SrcName": "openssl",
+     "Version": "3.1.4-r2"
+    }
+   ],
+   "Vulnerabilities": [
+    {
+     "VulnerabilityID": "SYNTH-OPENSSL-0001",
+     "PkgID": "libssl3@3.1.4-r2",
+     "PkgName": "libssl3",
+     "PkgIdentifier": {
+      "PURL": "pkg:apk/alpine/libssl3@3.1.4-r2?arch=x86_64&distro=3.19.0"
+     },
+     "InstalledVersion": "3.1.4-r2",
+     "Severity": "MEDIUM",
+     "PkgPath": "/srv/chroot/lib/apk/db/installed"
+    }
+   ]
+  }
+ ]
+}

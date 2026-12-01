@@ -1,0 +1,29 @@
+{
+ "SchemaVersion": 2,
+ "Trivy": {
+  "Version": "0.77.0"
+ },
+ "ArtifactName": "/app",
+ "ArtifactType": "filesystem",
+ "Metadata": {},
+ "Results": [
+  {
+   "Target": "requirements.txt",
+   "Class": "lang-pkgs",
+   "Type": "pip",
+   "Vulnerabilities": [
+    {
+     "VulnerabilityID": "CVE-2024-2222",
+     "PkgID": "example_lib@1.0",
+     "PkgName": "example_lib",
+     "PkgIdentifier": {
+      "PURL": "pkg:pypi/example_lib@1.0"
+     },
+     "InstalledVersion": "1.0",
+     "Severity": "HIGH",
+     "PkgPath": "/app/requirements.txt"
+    }
+   ]
+  }
+ ]
+}
