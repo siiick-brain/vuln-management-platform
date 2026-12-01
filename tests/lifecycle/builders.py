@@ -4,8 +4,10 @@ import dataclasses
 import hashlib
 import io
 import json
+import threading
 import uuid
 from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import Any
 from unittest import mock
 
@@ -13,7 +15,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import Principal
-from app.enums import CompletionStatus, Criticality, DataSensitivity, Exposure
+from app.db import get_engine
+from app.enums import CompletionStatus, Criticality, DataSensitivity, Exposure, IngestStatus
 from app.ingest import service as ingest_service
 from app.ingest.protocol import NormalizedRecord, ReportMeta
 from app.lifecycle import service as lifecycle
@@ -176,3 +179,43 @@ def events(db: Session, finding_id: uuid.UUID) -> list[LifecycleEvent]:
             .order_by(LifecycleEvent.id)
         )
     )
+
+
+@contextmanager
+def held_apply(p: Principal, asset_id: uuid.UUID, release: str, body: bytes) -> Iterator[uuid.UUID]:
+    """Run a real ingest on another thread and hold it applying until the block exits.
+
+    The hold sits just before finalize, after the batch's evidence committed, which
+    is the window ADR-007 readers have to cope with.
+    """
+    entered, gate = threading.Event(), threading.Event()
+    real = ingest_service.finalize_findings
+    errors: list[BaseException] = []
+
+    def slow(session: Session, scan_id: uuid.UUID, ids: Sequence[uuid.UUID]) -> None:
+        entered.set()
+        gate.wait(30)
+        real(session, scan_id, ids)
+
+    def run() -> None:
+        with Session(get_engine()) as s:
+            try:
+                ingest(s, p, asset_id, release, body)
+            except BaseException as exc:  # noqa: BLE001  re-raised as a failure in the test thread
+                errors.append(exc)
+
+    with mock.patch.object(ingest_service, "finalize_findings", slow):
+        t = threading.Thread(target=run)
+        t.start()
+        try:
+            assert entered.wait(30), "ingest never reached finalize"
+            with Session(get_engine()) as s:
+                yield s.scalars(
+                    select(Scan.id).where(
+                        Scan.asset_id == asset_id, Scan.ingest_status == IngestStatus.applying
+                    )
+                ).one()
+        finally:
+            gate.set()
+            t.join(60)
+    assert not errors, errors
