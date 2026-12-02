@@ -26,7 +26,7 @@ from app.ingest.cyclonedx import CycloneDxParser, SbomComponent
 from app.ingest.osv import OsvParser
 from app.ingest.protocol import NormalizedRecord, ReportMeta
 from app.ingest.trivy import TrivyParser
-from app.lifecycle.service import finalize_findings, lock_findings
+from app.lifecycle.service import finalize_findings, lock_findings, mark_scan_applied
 from app.lifecycle.states import FindingState
 from app.models import (
     Asset,
@@ -388,6 +388,7 @@ def apply_scan(
             resumed=resumed,
         )
         session.commit()
+        mark_scan_applied(session, scan.id)
     return scan
 
 
