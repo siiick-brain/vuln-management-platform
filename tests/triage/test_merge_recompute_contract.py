@@ -10,6 +10,7 @@ from app.db import utcnow
 from app.enums import (
     CompletionStatus,
     CoverageMode,
+    EventKind,
     IngestStatus,
     Role,
     Validity,
@@ -20,6 +21,7 @@ from app.models import (
     Asset,
     Finding,
     FindingLocation,
+    LifecycleEvent,
     LocationPresence,
     Release,
     Scan,
@@ -73,14 +75,6 @@ def absent_at(db: Session, f: Finding, rel: Release, s: Scan, path: str) -> None
 
 
 @pytest.mark.portable
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "recompute_state checks rule 3 coverage against every applied scan of the digest "
-        "(digest_evidence), not only the scans the verification cites, so a later scan the "
-        "verifier never saw keeps the sign-off valid"
-    ),
-)
 def test_verification_superseded_when_cited_scans_miss_a_merged_location(db: Session) -> None:
     asset = make_asset(db)
     a = db.get_one(Finding, match(db, asset, record("CVE-2024-1000", PURL)))
@@ -104,6 +98,16 @@ def test_verification_superseded_when_cited_scans_miss_a_merged_location(db: Ses
     db.add(v)
     db.flush()
     db.add(VerificationScan(verification_id=v.id, scan_id=cited.id))
+    # Lifecycle finds the sign-off a verified finding stands on through its verified event.
+    db.add(
+        LifecycleEvent(
+            finding_id=a.id,
+            kind=EventKind.verified,
+            from_state=FindingState.fixed,
+            to_state=FindingState.verified,
+            verification_id=v.id,
+        )
+    )
     a.status, a.fix_release_id = FindingState.verified, rel.id
     b.status, b.fix_release_id = FindingState.fixed, rel.id
     db.commit()
