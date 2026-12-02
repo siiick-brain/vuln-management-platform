@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import itertools
 import json
 import os
 import uuid
@@ -41,7 +42,7 @@ from app.models import (
     Scan,
 )
 from app.triage import purl as purls
-from app.triage.matching import match_record
+from app.triage.matching import lock_identities, match_record, record_identity
 from app.triage.scoring import rescore
 
 Format = Literal["trivy", "osv", "cyclonedx"]
@@ -447,11 +448,13 @@ def _apply_records(
     # shortcut: matched records wait in memory for their batch, bounded by upload_max_records;
     # stage them in a table before raising that cap far beyond 200k.
     by_finding: dict[uuid.UUID, list[NormalizedRecord]] = defaultdict(list)
-    for n, r in enumerate(records, 1):
-        by_finding[match_record(session, scan.asset_id, r, scan.scanner_name)].append(r)
-        if n % size == 0:
-            session.commit()
-    session.commit()
+    for chunk in itertools.batched(records, size):
+        # Take every identity lock of the chunk up front in sorted order. Locking per
+        # record in report order lets two concurrent scans wait on each other.
+        lock_identities(session, scan.asset_id, (record_identity(r)[0] for r in chunk))
+        for r in chunk:
+            by_finding[match_record(session, scan.asset_id, r, scan.scanner_name)].append(r)
+        session.commit()
     ids = set(by_finding)
     eco_scope = scan.scope.get("ecosystems")
     if eco_scope:
