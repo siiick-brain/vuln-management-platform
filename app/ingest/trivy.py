@@ -128,7 +128,12 @@ class TrivyParser:
             mode, prefixes = CoverageMode.partial, (self._base or "/",)
         else:
             mode = None
-        ecosystems = {r.ecosystem for r in results if r.cls in _PACKAGE_CLASSES and r.ecosystem}
+        pkg_results = [r for r in results if r.cls in _PACKAGE_CLASSES]
+        ecosystems = {r.ecosystem for r in pkg_results if r.ecosystem}
+        if any(r.ecosystem is None for r in pkg_results):
+            # A package type we cannot name means we cannot say what was examined, so the
+            # whole scope is unknown rather than partly claimed.
+            ecosystems = set()
         self._results = results
         version = obj(doc.get("Trivy") or {}, "Trivy").get("Version")
         return ReportMeta(
