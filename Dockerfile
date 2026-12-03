@@ -17,7 +17,9 @@ ENV PATH=/opt/venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     APP_ENV=prod
-RUN groupadd --system --gid 10001 vmp \
+# The base image's own pip goes too, so nothing in the runtime image can install packages.
+RUN python -m pip uninstall --yes --no-cache-dir pip \
+    && groupadd --system --gid 10001 vmp \
     && useradd --system --uid 10001 --gid vmp --no-create-home --shell /usr/sbin/nologin vmp
 COPY --from=build /opt/venv /opt/venv
 WORKDIR /srv/vmp
