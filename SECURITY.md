@@ -68,8 +68,14 @@ The proxy must not log request headers, since `X-API-Key` travels in one.
 
 ## Rate limiting
 
-The application does not rate limit. Use the reverse proxy for it, as in the `limit_req`
-lines above, with a higher limit for CI upload sources if they share an address.
+Each API key gets a token bucket (`RATE_LIMIT_PER_MINUTE`, default 600, burst
+`RATE_LIMIT_BURST` 120). Requests without a valid key are limited per client address
+(`ANON_RATE_LIMIT_PER_MINUTE` 60, burst 20) before authentication runs, so key guessing
+is throttled too. Over the limit the API answers 429 with `Retry-After`.
+
+The buckets live in process memory. Each instance enforces its own limit, so N
+instances allow N times the configured rate. Keep the reverse proxy `limit_req` lines
+above as the shared limit when you run more than one instance.
 
 ## API keys
 
@@ -107,7 +113,10 @@ on a network or reuse its values.
 ## Known limitations
 
 - Roles are global. Any viewer can read every asset, including raw evidence pointers.
-- No rate limiting inside the application (see above).
+- Rate limits are per process (see above).
+- `pip-audit` on the pinned dependencies reports no known vulnerabilities in the
+  application's packages. Its only findings are in `pip` itself, which the runtime image
+  uninstalls. CI and local test environments still use the base image's pip.
 - Transitive Python dependencies are resolved at image build time; only direct
   dependencies are pinned.
 - The first digest uploaded for a release becomes that release's identity. The
