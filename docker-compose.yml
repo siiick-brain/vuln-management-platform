@@ -1,3 +1,5 @@
+# Local development and demo only. The credentials and the pepper below are public on
+# purpose; a real deployment supplies its own through a secret store.
 services:
   db:
     image: postgres:16.16-alpine
@@ -11,3 +13,22 @@ services:
       test: ["CMD-SHELL", "pg_isready -U vmp"]
       interval: 2s
       retries: 30
+
+  api:
+    build: .
+    image: vmp-api:local
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_ENV: demo
+      DATABASE_URL: postgresql+psycopg://vmp:vmp-local-only@db:5432/vmp
+      API_KEY_PEPPER: local-demo-pepper-not-secret-do-not-reuse
+      FEEDS_DIR: /srv/feeds
+    volumes:
+      # Dated EPSS and KEV snapshots from 2026-12-01, so scores match the fixtures.
+      - ./tests/fixtures/feeds:/srv/feeds:ro
+      # Seed and crash scripts plus the release C report, read only.
+      - ./demo:/srv/demo:ro
+    ports:
+      - "127.0.0.1:8000:8000"
