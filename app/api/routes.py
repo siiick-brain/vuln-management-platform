@@ -29,6 +29,7 @@ from app.api.views import (
     finding_out,
     get_readable,
     locations_out,
+    page_context,
     score_entry,
     verification_out,
 )
@@ -56,7 +57,6 @@ from app.models import (
     User,
     VerificationRecord,
 )
-from app.reports import applying_scans
 from app.reports import release_report as build_release_report
 from app.reports.render import render_release_report
 from app.schemas import (
@@ -494,12 +494,9 @@ def list_findings(
         s, i = int(c["s"]), uuid.UUID(c["i"])
         q = q.where((Finding.score_bp < s) | ((Finding.score_bp == s) & (Finding.id > i)))
     rows = list(session.scalars(q))
-    applying: dict[uuid.UUID, list[uuid.UUID]] = {}
-    items = []
-    for f in rows[:limit]:
-        if f.asset_id not in applying:
-            applying[f.asset_id] = applying_scans(session, f.asset_id)
-        items.append(finding_out(session, f, applying[f.asset_id]))
+    page = rows[:limit]
+    aliases, applying = page_context(session, page)
+    items = [finding_out(session, f, applying[f.asset_id], aliases[f.id]) for f in page]
     last = rows[limit - 1] if len(rows) > limit else None
     nxt = encode_cursor({"s": last.score_bp, "i": str(last.id), "f": filters}) if last else None
     return Page[FindingOut](items=items, next_cursor=nxt)

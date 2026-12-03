@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.enums import IngestStatus
 from app.errors import AppError
 from app.lifecycle.coverage import verification_pending
 from app.lifecycle.states import FindingState
@@ -20,6 +21,7 @@ from app.models import (
     FindingAlias,
     FindingLocation,
     LocationPresence,
+    Scan,
     ScoreHistory,
     VerificationRecord,
     VerificationScan,
@@ -86,11 +88,15 @@ def get_readable(session: Session, finding_id: uuid.UUID, suffix: str = "") -> F
 
 
 def finding_out(
-    session: Session, f: Finding, applying: list[uuid.UUID] | None = None
+    session: Session,
+    f: Finding,
+    applying: list[uuid.UUID] | None = None,
+    aliases: list[str] | None = None,
 ) -> FindingOut:
-    aliases = sorted(
-        session.scalars(select(FindingAlias.alias).where(FindingAlias.finding_id == f.id))
-    )
+    if aliases is None:
+        aliases = sorted(
+            session.scalars(select(FindingAlias.alias).where(FindingAlias.finding_id == f.id))
+        )
     return FindingOut(
         id=f.id,
         asset_id=f.asset_id,
@@ -185,3 +191,24 @@ def verification_out(session: Session, r: VerificationRecord) -> VerificationOut
         superseded_reason=r.superseded_reason,
         decided_at=r.decided_at,
     )
+
+
+def page_context(
+    session: Session, findings: list[Finding]
+) -> tuple[dict[uuid.UUID, list[str]], dict[uuid.UUID, list[uuid.UUID]]]:
+    """Aliases and applying scans for a whole page in two queries instead of two per row."""
+    aliases: dict[uuid.UUID, list[str]] = {f.id: [] for f in findings}
+    for fid, alias in session.execute(
+        select(FindingAlias.finding_id, FindingAlias.alias)
+        .where(FindingAlias.finding_id.in_(list(aliases)))
+        .order_by(FindingAlias.alias)
+    ):
+        aliases[fid].append(alias)
+    applying: dict[uuid.UUID, list[uuid.UUID]] = {f.asset_id: [] for f in findings}
+    for asset_id, scan_id in session.execute(
+        select(Scan.asset_id, Scan.id)
+        .where(Scan.asset_id.in_(list(applying)), Scan.ingest_status == IngestStatus.applying)
+        .order_by(Scan.id)
+    ):
+        applying[asset_id].append(scan_id)
+    return aliases, applying
