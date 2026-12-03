@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     ingest_batch_size: int = Field(default=1000, gt=0)
     lock_timeout_ms: int = Field(default=5000, gt=0)
     feeds_dir: str = "data/feeds"
+    retention_raw_days: int = Field(default=90, gt=0)
+    retention_evidence_days: int = Field(default=730, gt=0)
     score_version: str = "2026.1"
     score_weights: dict[str, float] = {
         "severity": 0.35,
