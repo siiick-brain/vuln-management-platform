@@ -1,24 +1,9 @@
-.git
-.github
-.claude
-.env
-.env.*
-!.env.example
+# Allowlist: the image needs only what the Dockerfile copies. Anything else in the
+# working tree, including local tool state and secrets, never enters the build context.
+*
+!pyproject.toml
+!app
+!alembic.ini
+!migrations
 **/__pycache__
 **/*.py[cod]
-.venv
-.mypy_cache
-.ruff_cache
-.pytest_cache
-.coverage
-coverage.xml
-htmlcov
-*.egg-info
-build
-dist
-*.sqlite3
-*.db
-data
-docs
-tests
-demo
