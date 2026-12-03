@@ -7,9 +7,17 @@ so clients can branch on `error` without reading the handler.
 import hashlib
 import tempfile
 import uuid
-from typing import Annotated, Any, BinaryIO, Literal, NoReturn, cast
+from typing import Annotated, Any, BinaryIO, Literal, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    Path,
+    Query,
+    Request,
+    Response,
+)
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -28,7 +36,7 @@ from app.audit import audit
 from app.auth import Principal, issue_key, require
 from app.config import get_settings
 from app.db import get_session, utcnow
-from app.enums import Criticality, Exposure, ImpactStatus, Role
+from app.enums import Criticality, Exposure, Role
 from app.errors import AppError
 from app.ingest.service import ingest
 from app.lifecycle import service as lifecycle
@@ -39,17 +47,18 @@ from app.models import (
     Component,
     Finding,
     FindingLocation,
+    Job,
     LifecycleEvent,
     Observation,
     Release,
     Scan,
     ScoreHistory,
-    TriageNote,
     User,
     VerificationRecord,
 )
 from app.reports import applying_scans
 from app.reports import release_report as build_release_report
+from app.reports.render import render_release_report
 from app.schemas import (
     AbandonIn,
     AcceptRiskIn,
@@ -80,6 +89,8 @@ from app.schemas import (
     VerificationOut,
     VerifyIn,
 )
+from app.triage import impact as triage_impact
+from app.triage import recompute
 
 
 def _errors(codes: dict[int, str]) -> dict[int | str, dict[str, Any]]:
@@ -126,10 +137,6 @@ KEY_WRITE = _errors(
         409: "invalid_state: the key is already revoked or expired",
     }
 )
-
-
-def _todo() -> NoReturn:
-    raise HTTPException(status_code=501, detail="not implemented")
 
 
 def _asset_out(a: Asset) -> AssetOut:
@@ -681,27 +688,7 @@ def revoke(finding_id: Id, session: DB, p: Analyst) -> FindingOut:
     responses=FINDING_WRITE,
 )
 def set_impact(finding_id: Id, body: ImpactIn, session: DB, p: Analyst) -> FindingOut:
-    # shortcut: updates the columns here until the triage service owns impact analysis;
-    # call that service instead once it lands so the rules live in one place.
-    if (body.status == ImpactStatus.not_affected) != (body.justification is not None):
-        raise AppError(
-            422, "invalid_justification", "a justification is required for not_affected only"
-        )
-    f = lifecycle.lock_live(session, finding_id)
-    was = f.impact_status
-    f.impact_status, f.impact_justification = body.status, body.justification
-    audit(
-        session,
-        "finding.impact",
-        "finding",
-        f.id,
-        user_id=p.user_id,
-        key_id=p.key_id,
-        status=body.status.value,
-        justification=body.justification,
-        was=was.value,
-    )
-    session.commit()
+    f = triage_impact.set_impact(session, finding_id, body.status, body.justification, p)
     return finding_out(session, f)
 
 
@@ -709,22 +696,7 @@ def set_impact(finding_id: Id, body: ImpactIn, session: DB, p: Analyst) -> Findi
     "/findings/{finding_id}/notes", status_code=201, tags=["triage"], responses=FINDING_WRITE
 )
 def add_note(finding_id: Id, body: NoteIn, session: DB, p: Analyst) -> None:
-    # shortcut: written here until the triage service owns notes; move the call there then.
-    f = lifecycle.lock_live(session, finding_id)
-    note = TriageNote(finding_id=f.id, author_id=p.user_id, body=body.body)
-    session.add(note)
-    session.flush()
-    # The note text stays out of the audit detail: it may quote exploit details.
-    audit(
-        session,
-        "finding.note",
-        "finding",
-        f.id,
-        user_id=p.user_id,
-        key_id=p.key_id,
-        note_id=note.id,
-    )
-    session.commit()
+    triage_impact.add_note(session, finding_id, body.body, p)
 
 
 @router.post(
@@ -776,13 +748,27 @@ def list_verifications(finding_id: Id, session: DB, p: Viewer) -> list[Verificat
 
 
 @router.post("/score-jobs", response_model=ScoreJobOut, status_code=202, tags=["scoring"])
-def start_score_job(p: Admin) -> ScoreJobOut:
-    _todo()
+def start_score_job(session: DB, tasks: BackgroundTasks, p: Admin) -> ScoreJobOut:
+    job = recompute.start_job(session, user_id=p.user_id, key_id=p.key_id)
+    # Workers claim batches with SKIP LOCKED, so a second worker started elsewhere is safe.
+    tasks.add_task(recompute.work, job.id)
+    return _job_out(job)
 
 
 @router.get("/score-jobs/{job_id}", response_model=ScoreJobOut, tags=["scoring"])
-def get_score_job(job_id: Id, p: Viewer) -> ScoreJobOut:
-    _todo()
+def get_score_job(job_id: Id, session: DB, p: Viewer) -> ScoreJobOut:
+    return _job_out(recompute.get_job(session, job_id))
+
+
+def _job_out(job: Job) -> ScoreJobOut:
+    return ScoreJobOut(
+        id=job.id,
+        score_version=job.params["score_version"],
+        status=job.status.value,
+        batches_total=job.batches_total,
+        batches_done=job.batches_done,
+        items_done=job.items_done,
+    )
 
 
 @router.get("/reports/releases", response_model=list[ReleaseReportRow], tags=["reports"])
@@ -791,10 +777,11 @@ def release_report(
     p: Viewer,
     asset_id: uuid.UUID | None = None,
     report_format: Annotated[Literal["json", "csv", "md"], Query(alias="format")] = "json",
-) -> list[ReleaseReportRow]:
-    if report_format != "json":
-        _todo()
-    return build_release_report(session, asset_id)
+) -> list[ReleaseReportRow] | Response:
+    if report_format == "json":
+        return build_release_report(session, asset_id)
+    body, media_type = render_release_report(session, asset_id, report_format)
+    return Response(content=body, media_type=media_type)
 
 
 def _key_out(k: ApiKey) -> ApiKeyOut:
