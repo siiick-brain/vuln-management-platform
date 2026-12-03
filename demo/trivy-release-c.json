@@ -1,0 +1,140 @@
+{
+ "SchemaVersion": 2,
+ "Trivy": {
+  "Version": "0.77.0"
+ },
+ "ArtifactName": "alpine-app:3.19.2",
+ "ArtifactType": "container_image",
+ "Metadata": {},
+ "Results": [
+  {
+   "Target": "alpine-app:3.19.2 (alpine 3.19.2)",
+   "Class": "os-pkgs",
+   "Type": "alpine",
+   "Packages": [
+    {
+     "ID": "busybox@1.36.1-r15",
+     "Name": "busybox",
+     "SrcName": "busybox",
+     "Version": "1.36.1-r15"
+    },
+    {
+     "ID": "libcrypto3@3.1.4-r2",
+     "Name": "libcrypto3",
+     "SrcName": "openssl",
+     "Version": "3.1.4-r2"
+    },
+    {
+     "ID": "libssl3@3.1.4-r2",
+     "Name": "libssl3",
+     "SrcName": "openssl",
+     "Version": "3.1.4-r2"
+    },
+    {
+     "ID": "musl@1.2.4_git20230717-r4",
+     "Name": "musl",
+     "SrcName": "musl",
+     "Version": "1.2.4_git20230717-r4"
+    }
+   ],
+   "Vulnerabilities": [
+    {
+     "VulnerabilityID": "CVE-2023-42363",
+     "PkgID": "busybox@1.36.1-r15",
+     "PkgName": "busybox",
+     "PkgIdentifier": {
+      "PURL": "pkg:apk/alpine/busybox@1.36.1-r15?arch=x86_64&distro=3.19.2"
+     },
+     "InstalledVersion": "1.36.1-r15",
+     "FixedVersion": "1.36.1-r17",
+     "Severity": "MEDIUM",
+     "CVSS": {
+      "nvd": {
+       "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:H",
+       "V3Score": 5.5
+      },
+      "redhat": {
+       "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H",
+       "V3Score": 7.8
+      }
+     }
+    },
+    {
+     "VulnerabilityID": "CVE-2024-0727",
+     "PkgID": "libcrypto3@3.1.4-r2",
+     "PkgName": "libcrypto3",
+     "PkgIdentifier": {
+      "PURL": "pkg:apk/alpine/libcrypto3@3.1.4-r2?arch=x86_64&distro=3.19.2"
+     },
+     "InstalledVersion": "3.1.4-r2",
+     "FixedVersion": "3.1.4-r5",
+     "Severity": "MEDIUM",
+     "CVSS": {
+      "ghsa": {
+       "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:H",
+       "V3Score": 5.5
+      },
+      "julia": {
+       "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:H",
+       "V3Score": 5.5
+      },
+      "nvd": {
+       "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:H",
+       "V3Score": 5.5
+      },
+      "redhat": {
+       "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:H",
+       "V3Score": 5.5
+      }
+     }
+    },
+    {
+     "VulnerabilityID": "CVE-2024-0727",
+     "PkgID": "libssl3@3.1.4-r2",
+     "PkgName": "libssl3",
+     "PkgIdentifier": {
+      "PURL": "pkg:apk/alpine/libssl3@3.1.4-r2?arch=x86_64&distro=3.19.2"
+     },
+     "InstalledVersion": "3.1.4-r2",
+     "FixedVersion": "3.1.4-r5",
+     "Severity": "MEDIUM",
+     "CVSS": {
+      "ghsa": {
+       "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:H",
+       "V3Score": 5.5
+      },
+      "julia": {
+       "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:H",
+       "V3Score": 5.5
+      },
+      "nvd": {
+       "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:H",
+       "V3Score": 5.5
+      },
+      "redhat": {
+       "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:H",
+       "V3Score": 5.5
+      }
+     }
+    },
+    {
+     "VulnerabilityID": "CVE-2025-26519",
+     "PkgID": "musl@1.2.4_git20230717-r4",
+     "PkgName": "musl",
+     "PkgIdentifier": {
+      "PURL": "pkg:apk/alpine/musl@1.2.4_git20230717-r4?arch=x86_64&distro=3.19.2"
+     },
+     "InstalledVersion": "1.2.4_git20230717-r4",
+     "FixedVersion": "1.2.4_git20230717-r5",
+     "Severity": "HIGH",
+     "CVSS": {
+      "nvd": {
+       "V3Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H",
+       "V3Score": 7
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

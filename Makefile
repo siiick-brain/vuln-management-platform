@@ -20,3 +20,16 @@ up:
 
 down:
 	docker compose down
+
+PYTHON ?= python3
+
+.PHONY: demo demo-down
+
+# Builds the image, starts PostgreSQL and the API on 127.0.0.1, then runs the reviewer story.
+demo:
+	docker compose up -d --build --wait
+	$(PYTHON) demo/run_demo.py
+
+# Stops the stack and drops the demo database.
+demo-down:
+	docker compose down --volumes --remove-orphans
