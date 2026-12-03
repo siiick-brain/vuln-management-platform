@@ -69,9 +69,10 @@ The proxy must not log request headers, since `X-API-Key` travels in one.
 ## Rate limiting
 
 Each API key gets a token bucket (`RATE_LIMIT_PER_MINUTE`, default 600, burst
-`RATE_LIMIT_BURST` 120). Requests without a valid key are limited per client address
-(`ANON_RATE_LIMIT_PER_MINUTE` 60, burst 20) before authentication runs, so key guessing
-is throttled too. Over the limit the API answers 429 with `Retry-After`.
+`RATE_LIMIT_BURST` 120). Requests that carry no key are limited per client address
+(`ANON_RATE_LIMIT_PER_MINUTE` 60, burst 20) before they reach a route. A request whose
+key fails the check is charged to that same address bucket, so key guessing is
+throttled too. Over the limit the API answers 429 with `Retry-After`.
 
 The buckets live in process memory. Each instance enforces its own limit, so N
 instances allow N times the configured rate. Keep the reverse proxy `limit_req` lines
