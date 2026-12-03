@@ -6,10 +6,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import Depends, Header
+from fastapi import Depends, Header, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.ratelimit import Limiters, client_ip
 from app.config import get_settings
 from app.db import get_session, utcnow
 from app.enums import Role
@@ -63,10 +64,19 @@ def authenticate(session: Session, key: str | None) -> Principal:
 
 def require(role: Role) -> Callable[..., Principal]:
     def dep(
+        request: Request,
         session: Annotated[Session, Depends(get_session)],
         x_api_key: Annotated[str | None, Header()] = None,
     ) -> Principal:
-        p = authenticate(session, x_api_key)
+        limiters: Limiters = request.app.state.limiters
+        try:
+            p = authenticate(session, x_api_key)
+        except AppError:
+            # Requests without a key were already charged to the IP by the middleware.
+            if x_api_key is not None:
+                limiters.by_ip.take(client_ip(request.scope))
+            raise
+        limiters.by_key.take(str(p.key_id))
         if _RANK[p.role] < _RANK[role]:
             raise AppError(403, "forbidden", f"requires role {role.value}")
         return p
