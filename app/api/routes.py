@@ -1,4 +1,8 @@
-"""HTTP routes. Handlers not built yet return 501 so the OpenAPI contract stays whole."""
+"""HTTP routes. Handlers not built yet return 501 so the OpenAPI contract stays whole.
+
+Every error a route can return is listed in its OpenAPI responses by status and code,
+so clients can branch on `error` without reading the handler.
+"""
 
 import hashlib
 import tempfile
@@ -7,7 +11,8 @@ from typing import Annotated, Any, BinaryIO, Literal, NoReturn, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.views import (
@@ -20,15 +25,16 @@ from app.api.views import (
     verification_out,
 )
 from app.audit import audit
-from app.auth import Principal, require
+from app.auth import Principal, issue_key, require
 from app.config import get_settings
-from app.db import get_session
-from app.enums import Role
+from app.db import get_session, utcnow
+from app.enums import Criticality, Exposure, ImpactStatus, Role
 from app.errors import AppError
 from app.ingest.service import ingest
 from app.lifecycle import service as lifecycle
 from app.lifecycle.states import OPEN_STATES, FindingState
 from app.models import (
+    ApiKey,
     Asset,
     Component,
     Finding,
@@ -38,6 +44,8 @@ from app.models import (
     Release,
     Scan,
     ScoreHistory,
+    TriageNote,
+    User,
     VerificationRecord,
 )
 from app.reports import applying_scans
@@ -73,7 +81,21 @@ from app.schemas import (
     VerifyIn,
 )
 
-router = APIRouter()
+
+def _errors(codes: dict[int, str]) -> dict[int | str, dict[str, Any]]:
+    return {status: {"model": ErrorOut, "description": text} for status, text in codes.items()}
+
+
+router = APIRouter(
+    responses=_errors(
+        {
+            401: "unauthorized: missing, unknown, expired or revoked API key",
+            403: "forbidden: the key's role is below the route's minimum (docs/rbac.md)",
+            422: "validation_error: a parameter or the body failed validation",
+            429: "rate_limited (retryable): wait for the Retry-After header",
+        }
+    )
+)
 
 Id = Annotated[uuid.UUID, Path()]
 Limit = Annotated[int, Query(ge=1, le=200)]
@@ -84,15 +106,26 @@ Analyst = Annotated[Principal, Depends(require(Role.analyst))]
 Admin = Annotated[Principal, Depends(require(Role.admin))]
 
 
-def _errors(*codes: int) -> dict[int | str, dict[str, Any]]:
-    return {c: {"model": ErrorOut} for c in codes}
-
-
-COMMON = _errors(400, 401, 403, 422, 429)
-MERGED_READ: dict[int | str, dict[str, Any]] = {
-    308: {"model": ErrorOut, "description": "finding_merged, Location is survivor"}
-}
-WRITE = _errors(404, 409, 503)
+LIST = _errors({400: "invalid_cursor: tampered, malformed or issued for other filters"})
+MERGED_READ = _errors(
+    {
+        308: "finding_merged: the Location header and survivor_id name the survivor",
+        404: "not_found: no finding with this id",
+    }
+)
+FINDING_WRITE = _errors(
+    {
+        404: "not_found: finding, or a referenced user or release, does not exist",
+        409: "finding_merged (body names survivor_id) or invalid_transition",
+        503: "lock_timeout (retryable): the finding is locked by another change",
+    }
+)
+KEY_WRITE = _errors(
+    {
+        404: "not_found: no API key with this id",
+        409: "invalid_state: the key is already revoked or expired",
+    }
+)
 
 
 def _todo() -> NoReturn:
@@ -142,7 +175,13 @@ def _scan_out(s: Scan, replay: bool = False) -> ScanOut:
     )
 
 
-@router.post("/assets", response_model=AssetOut, status_code=201, tags=["assets"], responses=COMMON)
+@router.post(
+    "/assets",
+    response_model=AssetOut,
+    status_code=201,
+    tags=["assets"],
+    responses=_errors({409: "conflict: asset name already exists"}),
+)
 def create_asset(body: AssetIn, session: DB, p: Admin) -> AssetOut:
     if session.scalars(select(Asset.id).where(Asset.name == body.name)).first():
         raise AppError(409, "conflict", "asset name already exists")
@@ -154,12 +193,34 @@ def create_asset(body: AssetIn, session: DB, p: Admin) -> AssetOut:
     return _asset_out(a)
 
 
-@router.get("/assets", response_model=Page[AssetOut], tags=["assets"], responses=COMMON)
-def list_assets(p: Viewer, limit: Limit = 50, cursor: Cursor = None) -> Page[AssetOut]:
-    _todo()
+@router.get("/assets", response_model=Page[AssetOut], tags=["assets"], responses=LIST)
+def list_assets(
+    session: DB,
+    p: Viewer,
+    criticality: Criticality | None = None,
+    exposure: Exposure | None = None,
+    limit: Limit = 50,
+    cursor: Cursor = None,
+) -> Page[AssetOut]:
+    filters = {"criticality": criticality, "exposure": exposure}
+    q = select(Asset).order_by(Asset.name).limit(limit + 1)
+    if criticality:
+        q = q.where(Asset.criticality == criticality)
+    if exposure:
+        q = q.where(Asset.exposure == exposure)
+    if cursor:
+        q = q.where(Asset.name > decode_cursor(cursor, filters)["n"])
+    rows = list(session.scalars(q))
+    nxt = encode_cursor({"n": rows[limit - 1].name, "f": filters}) if len(rows) > limit else None
+    return Page[AssetOut](items=[_asset_out(a) for a in rows[:limit]], next_cursor=nxt)
 
 
-@router.get("/assets/{asset_id}/components", response_model=Page[ComponentOut], tags=["assets"])
+@router.get(
+    "/assets/{asset_id}/components",
+    response_model=Page[ComponentOut],
+    tags=["assets"],
+    responses=LIST,
+)
 def list_components(
     asset_id: Id,
     session: DB,
@@ -198,25 +259,91 @@ def list_components(
     return Page[ComponentOut](items=items, next_cursor=nxt)
 
 
+def _asset_or_404(session: Session, asset_id: uuid.UUID) -> Asset:
+    a = session.get(Asset, asset_id)
+    if a is None:
+        raise AppError(404, "not_found", "asset not found")
+    return a
+
+
 @router.post(
     "/assets/{asset_id}/releases",
     response_model=ReleaseOut,
     status_code=201,
     tags=["releases"],
-    responses=COMMON | WRITE,
+    responses=_errors(
+        {
+            404: "not_found: asset does not exist",
+            409: "conflict: release name or sequence already used on this asset "
+            "(retryable when the sequence was server assigned)",
+        }
+    ),
 )
 def create_release(asset_id: Id, body: ReleaseIn, session: DB, p: Analyst) -> ReleaseOut:
-    _todo()
+    """Register a release ahead of its scans. Sequence defaults to max + 1 (ADR-006)."""
+    _asset_or_404(session, asset_id)
+    taken = select(Release.id).where(Release.asset_id == asset_id, Release.name == body.name)
+    if session.scalars(taken).first():
+        raise AppError(409, "conflict", "release name already exists on this asset")
+    seq = body.sequence
+    if seq is None:
+        top = session.scalar(select(func.max(Release.sequence)).where(Release.asset_id == asset_id))
+        seq = 0 if top is None else top + 1
+    r = Release(
+        asset_id=asset_id, name=body.name, sequence=seq, artifact_digest=body.artifact_digest
+    )
+    session.add(r)
+    try:
+        session.flush()
+    except IntegrityError as exc:
+        # The unique constraints decide races; a concurrent auto-assigned sequence can retry.
+        session.rollback()
+        raise AppError(
+            409,
+            "conflict",
+            "release name or sequence already exists on this asset",
+            retryable=body.sequence is None,
+        ) from exc
+    audit(
+        session,
+        "release.create",
+        "release",
+        r.id,
+        user_id=p.user_id,
+        key_id=p.key_id,
+        asset_id=asset_id,
+        name=r.name,
+        sequence=seq,
+        artifact_digest=r.artifact_digest,
+    )
+    session.commit()
+    return _release_out(r)
 
 
-@router.get("/assets/{asset_id}/releases", response_model=Page[ReleaseOut], tags=["releases"])
+@router.get(
+    "/assets/{asset_id}/releases",
+    response_model=Page[ReleaseOut],
+    tags=["releases"],
+    responses=LIST | _errors({404: "not_found: asset does not exist"}),
+)
 def list_releases(
     asset_id: Id, session: DB, p: Viewer, limit: Limit = 50, cursor: Cursor = None
 ) -> Page[ReleaseOut]:
-    rows = session.scalars(
-        select(Release).where(Release.asset_id == asset_id).order_by(Release.sequence).limit(limit)
+    _asset_or_404(session, asset_id)
+    filters = {"asset": str(asset_id)}
+    q = (
+        select(Release)
+        .where(Release.asset_id == asset_id)
+        .order_by(Release.sequence)
+        .limit(limit + 1)
     )
-    return Page[ReleaseOut](items=[_release_out(r) for r in rows], next_cursor=None)
+    if cursor:
+        q = q.where(Release.sequence > int(decode_cursor(cursor, filters)["s"]))
+    rows = list(session.scalars(q))
+    nxt = (
+        encode_cursor({"s": rows[limit - 1].sequence, "f": filters}) if len(rows) > limit else None
+    )
+    return Page[ReleaseOut](items=[_release_out(r) for r in rows[:limit]], next_cursor=nxt)
 
 
 @router.post(
@@ -224,7 +351,15 @@ def list_releases(
     response_model=ScanOut,
     status_code=202,
     tags=["scans"],
-    responses=COMMON | WRITE | _errors(413, 415),
+    responses=_errors(
+        {
+            404: "not_found: asset does not exist",
+            409: "digest_mismatch: the release already has a different artifact digest",
+            413: "payload_too_large: body exceeds UPLOAD_MAX_BYTES, declared or as received",
+            415: "unsupported_media_type: not application/json, or compressed content",
+            422: "validation_error, invalid_report, digest_conflict or digest_required",
+        }
+    ),
     summary="Upload a Trivy, OSV-Scanner or CycloneDX JSON report as the raw request body",
 )
 async def upload_scan(
@@ -252,11 +387,19 @@ async def upload_scan(
         session.commit()
         return AppError(status, code, message)
 
+    media = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if media != "application/json" and not (
+        media.startswith("application/") and media.endswith("+json")
+    ):
+        raise reject(415, "unsupported_media_type", "send the report as application/json")
     if request.headers.get("content-encoding", "identity").lower() != "identity":
         raise reject(415, "unsupported_media_type", "compressed uploads are not accepted")
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > cap:
         raise reject(413, "payload_too_large", f"report exceeds {cap} bytes")
+    # The auth lookup opened a transaction. End it so a slow sender cannot hold a pooled
+    # connection, and on PostgreSQL an old snapshot, for as long as the body takes to arrive.
+    session.rollback()
     digest = hashlib.sha256()
     size = 0
     spool = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)  # noqa: SIM115
@@ -290,7 +433,12 @@ async def upload_scan(
     return _scan_out(scan, replay)
 
 
-@router.get("/scans/{scan_id}", response_model=ScanOut, tags=["scans"], responses=COMMON)
+@router.get(
+    "/scans/{scan_id}",
+    response_model=ScanOut,
+    tags=["scans"],
+    responses=_errors({404: "not_found: no scan with this id"}),
+)
 def get_scan(scan_id: Id, session: DB, p: Viewer) -> ScanOut:
     s = session.get(Scan, scan_id)
     if s is None:
@@ -298,12 +446,22 @@ def get_scan(scan_id: Id, session: DB, p: Viewer) -> ScanOut:
     return _scan_out(s)
 
 
-@router.post("/scans/{scan_id}/abandon", response_model=ScanOut, tags=["scans"], responses=WRITE)
-def abandon_scan(scan_id: Id, body: AbandonIn, p: Admin) -> ScanOut:
-    _todo()
+@router.post(
+    "/scans/{scan_id}/abandon",
+    response_model=ScanOut,
+    tags=["scans"],
+    responses=_errors(
+        {
+            404: "not_found: no scan with this id",
+            409: "invalid_state: the scan is not pending or applying",
+        }
+    ),
+)
+def abandon_scan(scan_id: Id, body: AbandonIn, session: DB, p: Admin) -> ScanOut:
+    return _scan_out(lifecycle.abandon_scan(session, scan_id, body.reason, p))
 
 
-@router.get("/findings", response_model=Page[FindingOut], tags=["findings"], responses=COMMON)
+@router.get("/findings", response_model=Page[FindingOut], tags=["findings"], responses=LIST)
 def list_findings(
     session: DB,
     p: Viewer,
@@ -351,7 +509,7 @@ def get_finding(finding_id: Id, session: DB, p: Viewer) -> FindingOut:
     "/findings/{finding_id}/observations",
     response_model=Page[ObservationOut],
     tags=["findings"],
-    responses=MERGED_READ,
+    responses=MERGED_READ | LIST,
 )
 def list_observations(
     finding_id: Id, session: DB, p: Viewer, limit: Limit = 50, cursor: Cursor = None
@@ -408,7 +566,7 @@ def list_locations(finding_id: Id, session: DB, p: Viewer) -> list[LocationOut]:
     "/findings/{finding_id}/score",
     response_model=ScoreOut,
     tags=["findings"],
-    responses=MERGED_READ,
+    responses=MERGED_READ | _errors({404: "not_found: finding missing or not scored yet"}),
 )
 def get_score(finding_id: Id, session: DB, p: Viewer, history: bool = False) -> ScoreOut:
     f = get_readable(session, finding_id, "/score")
@@ -451,14 +609,20 @@ def list_events(finding_id: Id, session: DB, p: Viewer) -> list[LifecycleEventOu
 
 
 @router.post(
-    "/findings/{finding_id}/assign", response_model=FindingOut, tags=["triage"], responses=WRITE
+    "/findings/{finding_id}/assign",
+    response_model=FindingOut,
+    tags=["triage"],
+    responses=FINDING_WRITE,
 )
 def assign(finding_id: Id, body: AssignIn, session: DB, p: Analyst) -> FindingOut:
     return finding_out(session, lifecycle.assign(session, finding_id, body.assignee_id, p))
 
 
 @router.post(
-    "/findings/{finding_id}/fix", response_model=FindingOut, tags=["triage"], responses=WRITE
+    "/findings/{finding_id}/fix",
+    response_model=FindingOut,
+    tags=["triage"],
+    responses=FINDING_WRITE,
 )
 def link_fix(finding_id: Id, body: FixIn, session: DB, p: Analyst) -> FindingOut:
     return finding_out(
@@ -467,46 +631,100 @@ def link_fix(finding_id: Id, body: FixIn, session: DB, p: Analyst) -> FindingOut
 
 
 @router.delete(
-    "/findings/{finding_id}/fix", response_model=FindingOut, tags=["triage"], responses=WRITE
+    "/findings/{finding_id}/fix",
+    response_model=FindingOut,
+    tags=["triage"],
+    responses=FINDING_WRITE,
 )
-def withdraw_fix(finding_id: Id, p: Analyst) -> FindingOut:
-    _todo()
+def withdraw_fix(finding_id: Id, session: DB, p: Analyst) -> FindingOut:
+    return finding_out(session, lifecycle.withdraw_fix(session, finding_id, p))
 
 
 @router.post(
-    "/findings/{finding_id}/dismiss", response_model=FindingOut, tags=["triage"], responses=WRITE
+    "/findings/{finding_id}/dismiss",
+    response_model=FindingOut,
+    tags=["triage"],
+    responses=FINDING_WRITE,
 )
-def dismiss(finding_id: Id, body: DismissIn, p: Analyst) -> FindingOut:
-    _todo()
+def dismiss(finding_id: Id, body: DismissIn, session: DB, p: Analyst) -> FindingOut:
+    """false_positive needs analyst; wont_fix needs admin (ADR-003), enforced by the service."""
+    return finding_out(session, lifecycle.dismiss(session, finding_id, body.state, body.reason, p))
 
 
 @router.post(
     "/findings/{finding_id}/accept-risk",
     response_model=FindingOut,
     tags=["triage"],
-    responses=WRITE,
+    responses=FINDING_WRITE,
 )
-def accept_risk(finding_id: Id, body: AcceptRiskIn, p: Admin) -> FindingOut:
-    _todo()
+def accept_risk(finding_id: Id, body: AcceptRiskIn, session: DB, p: Admin) -> FindingOut:
+    return finding_out(
+        session, lifecycle.accept_risk(session, finding_id, body.until, body.reason, p)
+    )
 
 
 @router.post(
-    "/findings/{finding_id}/revoke", response_model=FindingOut, tags=["triage"], responses=WRITE
+    "/findings/{finding_id}/revoke",
+    response_model=FindingOut,
+    tags=["triage"],
+    responses=FINDING_WRITE,
 )
-def revoke(finding_id: Id, p: Analyst) -> FindingOut:
-    _todo()
+def revoke(finding_id: Id, session: DB, p: Analyst) -> FindingOut:
+    """Revoking a dismissal needs analyst; revoking a risk acceptance needs admin."""
+    return finding_out(session, lifecycle.revoke(session, finding_id, p))
 
 
 @router.put(
-    "/findings/{finding_id}/impact", response_model=FindingOut, tags=["triage"], responses=WRITE
+    "/findings/{finding_id}/impact",
+    response_model=FindingOut,
+    tags=["triage"],
+    responses=FINDING_WRITE,
 )
-def set_impact(finding_id: Id, body: ImpactIn, p: Analyst) -> FindingOut:
-    _todo()
+def set_impact(finding_id: Id, body: ImpactIn, session: DB, p: Analyst) -> FindingOut:
+    # shortcut: updates the columns here until the triage service owns impact analysis;
+    # call that service instead once it lands so the rules live in one place.
+    if (body.status == ImpactStatus.not_affected) != (body.justification is not None):
+        raise AppError(
+            422, "invalid_justification", "a justification is required for not_affected only"
+        )
+    f = lifecycle.lock_live(session, finding_id)
+    was = f.impact_status
+    f.impact_status, f.impact_justification = body.status, body.justification
+    audit(
+        session,
+        "finding.impact",
+        "finding",
+        f.id,
+        user_id=p.user_id,
+        key_id=p.key_id,
+        status=body.status.value,
+        justification=body.justification,
+        was=was.value,
+    )
+    session.commit()
+    return finding_out(session, f)
 
 
-@router.post("/findings/{finding_id}/notes", status_code=201, tags=["triage"], responses=WRITE)
-def add_note(finding_id: Id, body: NoteIn, p: Analyst) -> None:
-    _todo()
+@router.post(
+    "/findings/{finding_id}/notes", status_code=201, tags=["triage"], responses=FINDING_WRITE
+)
+def add_note(finding_id: Id, body: NoteIn, session: DB, p: Analyst) -> None:
+    # shortcut: written here until the triage service owns notes; move the call there then.
+    f = lifecycle.lock_live(session, finding_id)
+    note = TriageNote(finding_id=f.id, author_id=p.user_id, body=body.body)
+    session.add(note)
+    session.flush()
+    # The note text stays out of the audit detail: it may quote exploit details.
+    audit(
+        session,
+        "finding.note",
+        "finding",
+        f.id,
+        user_id=p.user_id,
+        key_id=p.key_id,
+        note_id=note.id,
+    )
+    session.commit()
 
 
 @router.post(
@@ -514,12 +732,19 @@ def add_note(finding_id: Id, body: NoteIn, p: Analyst) -> None:
     response_model=VerificationOut,
     status_code=201,
     tags=["verification"],
-    responses=WRITE,
-    description=(
-        "409 error codes: finding_merged (names survivor_id), scan_in_progress (retryable), "
-        "presence_on_digest, presence_in_later_release, coverage_incomplete, "
-        "release_not_eligible, verifier_is_assignee, invalid_transition."
+    responses=_errors(
+        {
+            403: "forbidden: role below analyst, or admin_override without the admin role",
+            404: "not_found: finding missing, or the release is not on the finding's asset",
+            409: "ADR-003 recheck, first failing check wins: finding_merged (body names "
+            "survivor_id), scan_in_progress (retryable, body lists scan_ids), "
+            "presence_on_digest, presence_in_later_release, invalid_transition, "
+            "coverage_incomplete, release_not_eligible, verifier_is_assignee",
+            422: "validation_error, or justification_required for admin_override",
+            503: "lock_timeout (retryable): the finding is locked by another change",
+        }
     ),
+    description="Verify a fixed finding against one release and its artifact digest.",
 )
 def verify(finding_id: Id, body: VerifyIn, session: DB, p: Analyst) -> VerificationOut:
     record = lifecycle.verify(
@@ -550,9 +775,7 @@ def list_verifications(finding_id: Id, session: DB, p: Viewer) -> list[Verificat
     return [verification_out(session, r) for r in rows]
 
 
-@router.post(
-    "/score-jobs", response_model=ScoreJobOut, status_code=202, tags=["scoring"], responses=WRITE
-)
+@router.post("/score-jobs", response_model=ScoreJobOut, status_code=202, tags=["scoring"])
 def start_score_job(p: Admin) -> ScoreJobOut:
     _todo()
 
@@ -574,25 +797,127 @@ def release_report(
     return build_release_report(session, asset_id)
 
 
+def _key_out(k: ApiKey) -> ApiKeyOut:
+    return ApiKeyOut(
+        id=k.id,
+        user_id=k.user_id,
+        prefix=k.prefix,
+        role=k.role,
+        created_at=k.created_at,
+        expires_at=k.expires_at,
+        revoked_at=k.revoked_at,
+        rotated_from_id=k.rotated_from_id,
+    )
+
+
+def _created(k: ApiKey, plaintext: str) -> ApiKeyCreatedOut:
+    return ApiKeyCreatedOut(**_key_out(k).model_dump(), key=plaintext)
+
+
+def _live_key(session: Session, key_id: uuid.UUID) -> ApiKey:
+    k = session.get(ApiKey, key_id, with_for_update=True)
+    if k is None:
+        raise AppError(404, "not_found", "API key not found")
+    if k.revoked_at or (k.expires_at and k.expires_at <= utcnow()):
+        raise AppError(409, "invalid_state", "API key is already revoked or expired")
+    return k
+
+
 @router.post(
-    "/api-keys", response_model=ApiKeyCreatedOut, status_code=201, tags=["auth"], responses=WRITE
+    "/api-keys",
+    response_model=ApiKeyCreatedOut,
+    status_code=201,
+    tags=["auth"],
+    responses=_errors(
+        {
+            403: "forbidden, or role_exceeds_user: a key cannot outrank the caller's user",
+            422: "validation_error, or invalid_expiry when expires_at is not in the future",
+        }
+    ),
 )
-def create_api_key(body: ApiKeyIn, p: Admin) -> ApiKeyCreatedOut:
-    _todo()
+def create_api_key(body: ApiKeyIn, session: DB, p: Admin) -> ApiKeyCreatedOut:
+    """Issue a key for the calling user. The plaintext is in this response only."""
+    if body.expires_at and body.expires_at <= utcnow():
+        raise AppError(422, "invalid_expiry", "expires_at must be in the future")
+    row, plaintext = issue_key(session, session.get_one(User, p.user_id), body.role)
+    row.expires_at = body.expires_at
+    audit(
+        session,
+        "api_key.create",
+        "api_key",
+        row.id,
+        user_id=p.user_id,
+        key_id=p.key_id,
+        role=row.role.value,
+        prefix=row.prefix,
+        owner_id=row.user_id,
+    )
+    session.commit()
+    return _created(row, plaintext)
 
 
-@router.get("/api-keys", response_model=list[ApiKeyOut], tags=["auth"])
-def list_api_keys(p: Admin) -> list[ApiKeyOut]:
-    _todo()
+@router.get("/api-keys", response_model=Page[ApiKeyOut], tags=["auth"], responses=LIST)
+def list_api_keys(
+    session: DB,
+    p: Admin,
+    user_id: uuid.UUID | None = None,
+    include_revoked: bool = False,
+    limit: Limit = 50,
+    cursor: Cursor = None,
+) -> Page[ApiKeyOut]:
+    filters = {"user": str(user_id) if user_id else None, "revoked": include_revoked}
+    q = select(ApiKey).order_by(ApiKey.id).limit(limit + 1)
+    if user_id:
+        q = q.where(ApiKey.user_id == user_id)
+    if not include_revoked:
+        q = q.where(ApiKey.revoked_at.is_(None))
+    if cursor:
+        q = q.where(ApiKey.id > uuid.UUID(decode_cursor(cursor, filters)["i"]))
+    rows = list(session.scalars(q))
+    nxt = encode_cursor({"i": str(rows[limit - 1].id), "f": filters}) if len(rows) > limit else None
+    return Page[ApiKeyOut](items=[_key_out(k) for k in rows[:limit]], next_cursor=nxt)
 
 
 @router.post(
-    "/api-keys/{key_id}/rotate", response_model=ApiKeyCreatedOut, tags=["auth"], responses=WRITE
+    "/api-keys/{key_id}/rotate",
+    response_model=ApiKeyCreatedOut,
+    tags=["auth"],
+    responses=KEY_WRITE
+    | _errors({403: "forbidden, or role_exceeds_user: the owner's role is now below the key's"}),
 )
-def rotate_api_key(key_id: Id, p: Admin) -> ApiKeyCreatedOut:
-    _todo()
+def rotate_api_key(key_id: Id, session: DB, p: Admin) -> ApiKeyCreatedOut:
+    """Replace a key: the new one keeps role, owner and expiry; the old one stops working now."""
+    old = _live_key(session, key_id)
+    new, plaintext = issue_key(session, session.get_one(User, old.user_id), old.role)
+    new.expires_at, new.rotated_from_id = old.expires_at, old.id
+    old.revoked_at = utcnow()
+    audit(
+        session,
+        "api_key.rotate",
+        "api_key",
+        new.id,
+        user_id=p.user_id,
+        key_id=p.key_id,
+        rotated_from=old.id,
+        prefix=new.prefix,
+        owner_id=old.user_id,
+    )
+    session.commit()
+    return _created(new, plaintext)
 
 
-@router.delete("/api-keys/{key_id}", status_code=204, tags=["auth"], responses=WRITE)
-def revoke_api_key(key_id: Id, p: Admin) -> None:
-    _todo()
+@router.delete("/api-keys/{key_id}", status_code=204, tags=["auth"], responses=KEY_WRITE)
+def revoke_api_key(key_id: Id, session: DB, p: Admin) -> None:
+    k = _live_key(session, key_id)
+    k.revoked_at = utcnow()
+    audit(
+        session,
+        "api_key.revoke",
+        "api_key",
+        k.id,
+        user_id=p.user_id,
+        key_id=p.key_id,
+        prefix=k.prefix,
+        owner_id=k.user_id,
+    )
+    session.commit()
