@@ -60,7 +60,7 @@ def test_impact_update_is_validated_and_audited(
     fid = make_finding(db, make_asset(db))
     url = f"/findings/{fid}/impact"
     bad = client.put(url, json={"status": "not_affected"}, headers=h)
-    assert (bad.status_code, bad.json()["error"]) == (422, "invalid_justification")
+    assert (bad.status_code, bad.json()["error"]) == (422, "justification_required")
     ok = client.put(
         url,
         json={"status": "not_affected", "justification": "vulnerable_code_not_present"},
@@ -71,7 +71,7 @@ def test_impact_update_is_validated_and_audited(
     f = db.get_one(Finding, fid)
     assert f.impact_justification == "vulnerable_code_not_present"
     entry = db.scalars(select(AuditLog).where(AuditLog.action == "finding.impact")).one()
-    assert entry.detail["was"] == "under_investigation"
+    assert entry.detail["before"] == {"status": "under_investigation", "justification": None}
 
 
 @pytest.mark.portable
@@ -85,7 +85,8 @@ def test_note_is_stored_and_audited_without_its_text(
     db.expire_all()
     note = db.scalars(select(TriageNote)).one()
     entry = db.scalars(select(AuditLog).where(AuditLog.action == "finding.note")).one()
-    assert entry.detail == {"note_id": str(note.id)}
+    assert entry.detail == {"note_id": str(note.id), "chars": len("exploit in /admin")}
+    assert "exploit" not in str(entry.detail)
 
 
 @pytest.mark.portable
