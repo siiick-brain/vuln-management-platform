@@ -134,18 +134,23 @@ refresh command. Whether a vulnerable function is actually called is out of scop
 ```
 make up                                              # PostgreSQL and the API on 127.0.0.1
 docker compose exec api python /srv/demo/seed.py     # prints three users and their API keys
-curl -s -H "X-API-Key: <admin key>" http://127.0.0.1:8000/assets
+curl -s -H "X-API-Key: <admin key>" http://127.0.0.1:8000/findings
 ```
 
 The API listens on `http://127.0.0.1:8000`, with the OpenAPI document at `/openapi.json`
 and a snapshot in `docs/openapi.json`. `make down` stops the stack.
 
-Upload a report as the raw request body:
+Create an asset as an admin, then upload a report as the raw request body with an
+analyst key:
 
 ```
+curl -s -X POST -H "X-API-Key: <admin key>" -H "Content-Type: application/json" \
+  -d '{"name": "alpine", "criticality": "high", "exposure": "public", "data_sensitivity": "internal"}' \
+  http://127.0.0.1:8000/assets
+
 curl -s -X POST -H "X-API-Key: <analyst key>" -H "Content-Type: application/json" \
   --data-binary @tests/fixtures/alpine/trivy-0.77.0-alpine-3.19.0.json \
-  "http://127.0.0.1:8000/scans?asset_id=<id>&release=3.19.0&format=trivy&artifact_digest=sha256:51b6...2f48"
+  "http://127.0.0.1:8000/scans?asset_id=<asset id>&release=3.19.0&format=trivy&artifact_digest=sha256:51b67269f354137895d43f3b3d810bfacd3945438e94dc5ac55fdac340352f48"
 ```
 
 For local development without Docker, copy `.env.example` to `.env`, install with
