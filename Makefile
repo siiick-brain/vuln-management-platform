@@ -25,11 +25,16 @@ PYTHON ?= python3
 
 .PHONY: demo demo-down
 
-# Builds the image, starts PostgreSQL and the API on 127.0.0.1, then runs the reviewer story.
+# The demo runs as its own Compose project so resetting it never touches the `make up` database.
+demo demo-down: export COMPOSE_PROJECT_NAME := vmp-demo
+
+# Starts from an empty database (alias links from an earlier run would change the story),
+# builds the image, starts PostgreSQL and the API on 127.0.0.1, then runs the reviewer story.
 demo:
+	docker compose down --volumes --remove-orphans
 	docker compose up -d --build --wait
 	$(PYTHON) demo/run_demo.py
 
-# Stops the stack and drops the demo database.
+# Stops the demo stack and drops its database.
 demo-down:
 	docker compose down --volumes --remove-orphans

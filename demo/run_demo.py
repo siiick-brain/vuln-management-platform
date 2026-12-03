@@ -318,6 +318,12 @@ def run() -> None:
     heading(5, "late evidence: an alias arrives that links a second copy")
     upload(owner, asset, "3.19.1", "trivy", MERGE / "late-alias-1-trivy-chroot.json", DIGEST_B)
     chroot = one_finding(owner, asset, LATE_ALIAS)
+    # Alias links are global facts, so a database from an earlier run already knows this one.
+    check(
+        chroot["id"] != fid,
+        f"{LATE_ALIAS} matched the verified finding at once because an earlier run already "
+        "linked it to the CVE; start from an empty database (make demo-down, then make demo)",
+    )
     say(
         f"Trivy scan of /srv/chroot in 3.19.1 reports {LATE_ALIAS}: separate finding "
         f"{chroot['id']} because nothing links it to {CVE} yet."
