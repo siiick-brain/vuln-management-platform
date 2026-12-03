@@ -1,3 +1,14 @@
+# Pull request and main branch checks.
+#
+# Branch protection on main must list these as required status checks:
+#   portable (sqlite), portable (postgres), postgres_only
+# They are the two test jobs; a check that is not required can be bypassed by a
+# red build being merged anyway. Lint, types, the scanners and the image build
+# should be required too once they have been green for a while.
+#
+# Third party actions are pinned to full commit SHAs, resolved from the release
+# tag named in the trailing comment. Update both together.
+
 name: ci
 
 on:
@@ -8,22 +19,43 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: ruff format --check .
-      - run: mypy app
+
+  typecheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: mypy app cli
 
   portable:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     strategy:
+      fail-fast: false
       matrix:
         db: [sqlite, postgres]
     services:
@@ -40,8 +72,10 @@ jobs:
       APP_ENV: test
       DATABASE_URL: ${{ matrix.db == 'postgres' && 'postgresql+psycopg://vmp:vmp-ci-only@localhost:5432/vmp' || 'sqlite+pysqlite:///./ci.sqlite3' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
@@ -49,6 +83,7 @@ jobs:
 
   postgres_only:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16.16-alpine
@@ -63,9 +98,99 @@ jobs:
       APP_ENV: test
       DATABASE_URL: postgresql+psycopg://vmp:vmp-ci-only@localhost:5432/vmp
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
       - run: pytest -m postgres_only
+
+  trivy-fs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Trivy filesystem scan (vulnerabilities, secrets, misconfiguration)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: json
+          output: trivy-fs-findings.json
+          exit-code: "1"
+      - name: Keep the findings for triage
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-fs-findings-json
+          path: trivy-fs-findings.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  osv-scanner:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # OSV-Scanner reads lockfiles, not pyproject.toml, so resolve the pinned
+      # runtime and dev dependencies into a requirements file it understands.
+      - name: Resolve installed dependencies
+        run: |
+          python -m venv /tmp/deps
+          /tmp/deps/bin/pip install ".[dev]"
+          mkdir -p osv-input
+          /tmp/deps/bin/pip freeze --exclude-editable --exclude vuln-management-platform > osv-input/requirements.txt
+      - name: OSV-Scanner
+        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        with:
+          scan-args: |-
+            --recursive
+            ./
+
+  sbom:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # The SBOM describes what the application ships with, so it is taken from
+      # an environment holding only the runtime dependencies, not the tooling.
+      - name: Generate CycloneDX SBOM of runtime dependencies
+        run: |
+          python -m venv /tmp/runtime
+          /tmp/runtime/bin/pip install .
+          pip install cyclonedx-bom==9.0.2
+          cyclonedx-py environment --of JSON --output-reproducible \
+            -o vmp-runtime-deps.cdx.json /tmp/runtime/bin/python
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-cyclonedx-runtime-deps
+          path: vmp-runtime-deps.cdx.json
+          if-no-files-found: error
+          retention-days: 90
+
+  docker-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the application image
+        run: docker build --pull --tag "vmp:${GITHUB_SHA}" .

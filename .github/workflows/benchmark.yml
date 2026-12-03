@@ -1,0 +1,111 @@
+# ADR-005 benchmark: 1M findings across 500 assets, Q1 and Q2 under 10 clients.
+#
+# Runs weekly and on demand. The measure job is the only job with write access;
+# it commits the saved plans and numbers to the benchmark-results branch, never
+# to a protected branch. Actions are pinned to full commit SHAs resolved from
+# the tag in the trailing comment.
+
+name: benchmark
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark
+  cancel-in-progress: false
+
+env:
+  APP_ENV: test
+  API_KEY_PEPPER: benchmark-ci-only
+  DATABASE_URL: postgresql+psycopg://vmp:vmp-ci-only@localhost:5432/vmp
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    services:
+      postgres:
+        image: postgres:16.16-alpine
+        env:
+          POSTGRES_USER: vmp
+          POSTGRES_PASSWORD: vmp-ci-only
+          POSTGRES_DB: vmp
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U vmp" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: alembic upgrade head
+      - name: Seed 1M findings across 500 assets
+        run: python -m scripts.seed_benchmark --assets 500 --findings 1000000
+      - name: Run Q1 and Q2 and save the plans
+        run: python -m scripts.benchmark --out "$RUNNER_TEMP/perf" --storage github-hosted-runner-disk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark-plans-and-latency
+          path: ${{ runner.temp }}/perf
+          retention-days: 90
+      - name: Commit plans to the benchmark-results branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin benchmark-results >/dev/null; then
+            git fetch origin benchmark-results
+            git checkout -B benchmark-results origin/benchmark-results
+          else
+            git checkout -B benchmark-results
+          fi
+          mkdir -p docs/perf
+          cp "$RUNNER_TEMP"/perf/* docs/perf/
+          git add docs/perf
+          git commit -m "perf(benchmark): record plans from run ${GITHUB_RUN_ID}" || exit 0
+          git push origin benchmark-results
+
+  partial-finalize-50k:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16.16-alpine
+        env:
+          POSTGRES_USER: vmp
+          POSTGRES_PASSWORD: vmp-ci-only
+          POSTGRES_DB: vmp
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U vmp" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      # Selected by name so this job skips cleanly until the 50k variant exists.
+      - name: Partial finalize, 50k findings
+        run: |
+          if [ ! -f tests/e2e/test_partial_finalize.py ]; then
+            echo "tests/e2e/test_partial_finalize.py not present, skipping"
+            exit 0
+          fi
+          status=0
+          pytest tests/e2e/test_partial_finalize.py -k 50k || status=$?
+          if [ "$status" -eq 5 ]; then
+            echo "no 50k variant collected, skipping"
+            exit 0
+          fi
+          exit "$status"
