@@ -71,16 +71,48 @@
             "title": "Prefix",
             "type": "string"
           },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
           "role": {
             "$ref": "#/components/schemas/Role"
+          },
+          "rotated_from_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rotated From Id"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
           }
         },
         "required": [
           "id",
+          "user_id",
           "prefix",
           "role",
           "created_at",
           "expires_at",
+          "revoked_at",
+          "rotated_from_id",
           "key"
         ],
         "title": "ApiKeyCreatedOut",
@@ -139,16 +171,48 @@
             "title": "Prefix",
             "type": "string"
           },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
           "role": {
             "$ref": "#/components/schemas/Role"
+          },
+          "rotated_from_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rotated From Id"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
           }
         },
         "required": [
           "id",
+          "user_id",
           "prefix",
           "role",
           "created_at",
-          "expires_at"
+          "expires_at",
+          "revoked_at",
+          "rotated_from_id"
         ],
         "title": "ApiKeyOut",
         "type": "object"
@@ -645,19 +709,6 @@
         "title": "FixIn",
         "type": "object"
       },
-      "HTTPValidationError": {
-        "properties": {
-          "detail": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationError"
-            },
-            "title": "Detail",
-            "type": "array"
-          }
-        },
-        "title": "HTTPValidationError",
-        "type": "object"
-      },
       "ImpactIn": {
         "additionalProperties": false,
         "properties": {
@@ -939,6 +990,34 @@
         "title": "ObservationOut",
         "type": "object"
       },
+      "Page_ApiKeyOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ApiKeyOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "Page[ApiKeyOut]",
+        "type": "object"
+      },
       "Page_AssetOut_": {
         "properties": {
           "items": {
@@ -1134,6 +1213,7 @@
           "sequence": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
                 "minimum": 0.0,
                 "type": "integer"
               },
@@ -1531,46 +1611,6 @@
         "title": "SupersededReason",
         "type": "string"
       },
-      "ValidationError": {
-        "properties": {
-          "ctx": {
-            "title": "Context",
-            "type": "object"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "loc": {
-            "items": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "integer"
-                }
-              ]
-            },
-            "title": "Location",
-            "type": "array"
-          },
-          "msg": {
-            "title": "Message",
-            "type": "string"
-          },
-          "type": {
-            "title": "Error Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "loc",
-          "msg",
-          "type"
-        ],
-        "title": "ValidationError",
-        "type": "object"
-      },
       "Validity": {
         "enum": [
           "valid",
@@ -1709,6 +1749,62 @@
         "operationId": "list_api_keys_api_keys_get",
         "parameters": [
           {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_revoked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Revoked",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
             "in": "header",
             "name": "x-api-key",
             "required": false,
@@ -1730,25 +1826,61 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ApiKeyOut"
-                  },
-                  "title": "Response List Api Keys Api Keys Get",
-                  "type": "array"
+                  "$ref": "#/components/schemas/Page_ApiKeyOut_"
                 }
               }
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "invalid_cursor: tampered, malformed or issued for other filters"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "List Api Keys",
@@ -1757,6 +1889,7 @@
         ]
       },
       "post": {
+        "description": "Issue a key for the calling user. The plaintext is in this response only.",
         "operationId": "create_api_key_api_keys_post",
         "parameters": [
           {
@@ -1797,7 +1930,7 @@
             },
             "description": "Successful Response"
           },
-          "404": {
+          "401": {
             "content": {
               "application/json": {
                 "schema": {
@@ -1805,9 +1938,9 @@
                 }
               }
             },
-            "description": "Not Found"
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
           },
-          "409": {
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -1815,19 +1948,19 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "forbidden, or role_exceeds_user: a key cannot outrank the caller's user"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error, or invalid_expiry when expires_at is not in the future"
           },
-          "503": {
+          "429": {
             "content": {
               "application/json": {
                 "schema": {
@@ -1835,7 +1968,7 @@
                 }
               }
             },
-            "description": "Service Unavailable"
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "Create Api Key",
@@ -1879,6 +2012,26 @@
           "204": {
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -1887,7 +2040,7 @@
                 }
               }
             },
-            "description": "Not Found"
+            "description": "not_found: no API key with this id"
           },
           "409": {
             "content": {
@@ -1897,19 +2050,9 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "invalid_state: the key is already revoked or expired"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "503": {
             "content": {
               "application/json": {
                 "schema": {
@@ -1917,7 +2060,17 @@
                 }
               }
             },
-            "description": "Service Unavailable"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "Revoke Api Key",
@@ -1928,6 +2081,7 @@
     },
     "/api-keys/{key_id}/rotate": {
       "post": {
+        "description": "Replace a key: the new one keeps role, owner and expiry; the old one stops working now.",
         "operationId": "rotate_api_key_api_keys__key_id__rotate_post",
         "parameters": [
           {
@@ -1968,6 +2122,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden, or role_exceeds_user: the owner's role is now below the key's"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -1976,7 +2150,7 @@
                 }
               }
             },
-            "description": "Not Found"
+            "description": "not_found: no API key with this id"
           },
           "409": {
             "content": {
@@ -1986,19 +2160,9 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "invalid_state: the key is already revoked or expired"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "503": {
             "content": {
               "application/json": {
                 "schema": {
@@ -2006,7 +2170,17 @@
                 }
               }
             },
-            "description": "Service Unavailable"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "Rotate Api Key",
@@ -2019,6 +2193,38 @@
       "get": {
         "operationId": "list_assets_assets_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "criticality",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Criticality"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Criticality"
+            }
+          },
+          {
+            "in": "query",
+            "name": "exposure",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Exposure"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Exposure"
+            }
+          },
           {
             "in": "query",
             "name": "limit",
@@ -2084,7 +2290,7 @@
                 }
               }
             },
-            "description": "Bad Request"
+            "description": "invalid_cursor: tampered, malformed or issued for other filters"
           },
           "401": {
             "content": {
@@ -2094,7 +2300,7 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
           },
           "403": {
             "content": {
@@ -2104,7 +2310,7 @@
                 }
               }
             },
-            "description": "Forbidden"
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
           },
           "422": {
             "content": {
@@ -2114,7 +2320,7 @@
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "validation_error: a parameter or the body failed validation"
           },
           "429": {
             "content": {
@@ -2124,7 +2330,7 @@
                 }
               }
             },
-            "description": "Too Many Requests"
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "List Assets",
@@ -2173,16 +2379,6 @@
             },
             "description": "Successful Response"
           },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
           "401": {
             "content": {
               "application/json": {
@@ -2191,7 +2387,7 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
           },
           "403": {
             "content": {
@@ -2201,7 +2397,17 @@
                 }
               }
             },
-            "description": "Forbidden"
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "conflict: asset name already exists"
           },
           "422": {
             "content": {
@@ -2211,7 +2417,7 @@
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "validation_error: a parameter or the body failed validation"
           },
           "429": {
             "content": {
@@ -2221,7 +2427,7 @@
                 }
               }
             },
-            "description": "Too Many Requests"
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "Create Asset",
@@ -2319,15 +2525,55 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "invalid_cursor: tampered, malformed or issued for other filters"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "List Components",
@@ -2407,15 +2653,65 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "invalid_cursor: tampered, malformed or issued for other filters"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "not_found: asset does not exist"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "List Releases",
@@ -2424,6 +2720,7 @@
         ]
       },
       "post": {
+        "description": "Register a release ahead of its scans. Sequence defaults to max + 1 (ADR-006).",
         "operationId": "create_release_assets__asset_id__releases_post",
         "parameters": [
           {
@@ -2474,16 +2771,6 @@
             },
             "description": "Successful Response"
           },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
           "401": {
             "content": {
               "application/json": {
@@ -2492,7 +2779,7 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
           },
           "403": {
             "content": {
@@ -2502,7 +2789,7 @@
                 }
               }
             },
-            "description": "Forbidden"
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
           },
           "404": {
             "content": {
@@ -2512,7 +2799,7 @@
                 }
               }
             },
-            "description": "Not Found"
+            "description": "not_found: asset does not exist"
           },
           "409": {
             "content": {
@@ -2522,7 +2809,7 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "conflict: release name or sequence already used on this asset (retryable when the sequence was server assigned)"
           },
           "422": {
             "content": {
@@ -2532,7 +2819,7 @@
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "validation_error: a parameter or the body failed validation"
           },
           "429": {
             "content": {
@@ -2542,17 +2829,7 @@
                 }
               }
             },
-            "description": "Too Many Requests"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "Service Unavailable"
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "Create Release",
@@ -2696,7 +2973,7 @@
                 }
               }
             },
-            "description": "Bad Request"
+            "description": "invalid_cursor: tampered, malformed or issued for other filters"
           },
           "401": {
             "content": {
@@ -2706,7 +2983,7 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
           },
           "403": {
             "content": {
@@ -2716,7 +2993,7 @@
                 }
               }
             },
-            "description": "Forbidden"
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
           },
           "422": {
             "content": {
@@ -2726,7 +3003,7 @@
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "validation_error: a parameter or the body failed validation"
           },
           "429": {
             "content": {
@@ -2736,7 +3013,7 @@
                 }
               }
             },
-            "description": "Too Many Requests"
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "List Findings",
@@ -2795,17 +3072,57 @@
                 }
               }
             },
-            "description": "finding_merged, Location is survivor"
+            "description": "finding_merged: the Location header and survivor_id name the survivor"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "not_found: no finding with this id"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "Get Finding",
@@ -2866,6 +3183,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -2874,7 +3211,7 @@
                 }
               }
             },
-            "description": "Not Found"
+            "description": "not_found: finding, or a referenced user or release, does not exist"
           },
           "409": {
             "content": {
@@ -2884,17 +3221,27 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "finding_merged (body names survivor_id) or invalid_transition"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           },
           "503": {
             "content": {
@@ -2904,7 +3251,7 @@
                 }
               }
             },
-            "description": "Service Unavailable"
+            "description": "lock_timeout (retryable): the finding is locked by another change"
           }
         },
         "summary": "Accept Risk",
@@ -2965,6 +3312,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -2973,7 +3340,7 @@
                 }
               }
             },
-            "description": "Not Found"
+            "description": "not_found: finding, or a referenced user or release, does not exist"
           },
           "409": {
             "content": {
@@ -2983,17 +3350,27 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "finding_merged (body names survivor_id) or invalid_transition"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           },
           "503": {
             "content": {
@@ -3003,7 +3380,7 @@
                 }
               }
             },
-            "description": "Service Unavailable"
+            "description": "lock_timeout (retryable): the finding is locked by another change"
           }
         },
         "summary": "Assign",
@@ -3014,6 +3391,7 @@
     },
     "/findings/{finding_id}/dismiss": {
       "post": {
+        "description": "false_positive needs analyst; wont_fix needs admin (ADR-003), enforced by the service.",
         "operationId": "dismiss_findings__finding_id__dismiss_post",
         "parameters": [
           {
@@ -3064,6 +3442,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -3072,7 +3470,7 @@
                 }
               }
             },
-            "description": "Not Found"
+            "description": "not_found: finding, or a referenced user or release, does not exist"
           },
           "409": {
             "content": {
@@ -3082,17 +3480,27 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "finding_merged (body names survivor_id) or invalid_transition"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           },
           "503": {
             "content": {
@@ -3102,7 +3510,7 @@
                 }
               }
             },
-            "description": "Service Unavailable"
+            "description": "lock_timeout (retryable): the finding is locked by another change"
           }
         },
         "summary": "Dismiss",
@@ -3165,17 +3573,57 @@
                 }
               }
             },
-            "description": "finding_merged, Location is survivor"
+            "description": "finding_merged: the Location header and survivor_id name the survivor"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "not_found: no finding with this id"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "List Events",
@@ -3226,6 +3674,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -3234,7 +3702,7 @@
                 }
               }
             },
-            "description": "Not Found"
+            "description": "not_found: finding, or a referenced user or release, does not exist"
           },
           "409": {
             "content": {
@@ -3244,17 +3712,27 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "finding_merged (body names survivor_id) or invalid_transition"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           },
           "503": {
             "content": {
@@ -3264,7 +3742,7 @@
                 }
               }
             },
-            "description": "Service Unavailable"
+            "description": "lock_timeout (retryable): the finding is locked by another change"
           }
         },
         "summary": "Withdraw Fix",
@@ -3323,6 +3801,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -3331,7 +3829,7 @@
                 }
               }
             },
-            "description": "Not Found"
+            "description": "not_found: finding, or a referenced user or release, does not exist"
           },
           "409": {
             "content": {
@@ -3341,17 +3839,27 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "finding_merged (body names survivor_id) or invalid_transition"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           },
           "503": {
             "content": {
@@ -3361,7 +3869,7 @@
                 }
               }
             },
-            "description": "Service Unavailable"
+            "description": "lock_timeout (retryable): the finding is locked by another change"
           }
         },
         "summary": "Link Fix",
@@ -3422,6 +3930,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -3430,7 +3958,7 @@
                 }
               }
             },
-            "description": "Not Found"
+            "description": "not_found: finding, or a referenced user or release, does not exist"
           },
           "409": {
             "content": {
@@ -3440,17 +3968,27 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "finding_merged (body names survivor_id) or invalid_transition"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           },
           "503": {
             "content": {
@@ -3460,7 +3998,7 @@
                 }
               }
             },
-            "description": "Service Unavailable"
+            "description": "lock_timeout (retryable): the finding is locked by another change"
           }
         },
         "summary": "Set Impact",
@@ -3523,17 +4061,57 @@
                 }
               }
             },
-            "description": "finding_merged, Location is survivor"
+            "description": "finding_merged: the Location header and survivor_id name the survivor"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "not_found: no finding with this id"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "List Locations",
@@ -3592,6 +4170,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -3600,7 +4198,7 @@
                 }
               }
             },
-            "description": "Not Found"
+            "description": "not_found: finding, or a referenced user or release, does not exist"
           },
           "409": {
             "content": {
@@ -3610,17 +4208,27 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "finding_merged (body names survivor_id) or invalid_transition"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           },
           "503": {
             "content": {
@@ -3630,7 +4238,7 @@
                 }
               }
             },
-            "description": "Service Unavailable"
+            "description": "lock_timeout (retryable): the finding is locked by another change"
           }
         },
         "summary": "Add Note",
@@ -3718,17 +4326,67 @@
                 }
               }
             },
-            "description": "finding_merged, Location is survivor"
+            "description": "finding_merged: the Location header and survivor_id name the survivor"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "invalid_cursor: tampered, malformed or issued for other filters"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "not_found: no finding with this id"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "List Observations",
@@ -3739,6 +4397,7 @@
     },
     "/findings/{finding_id}/revoke": {
       "post": {
+        "description": "Revoking a dismissal needs analyst; revoking a risk acceptance needs admin.",
         "operationId": "revoke_findings__finding_id__revoke_post",
         "parameters": [
           {
@@ -3779,6 +4438,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -3787,7 +4466,7 @@
                 }
               }
             },
-            "description": "Not Found"
+            "description": "not_found: finding, or a referenced user or release, does not exist"
           },
           "409": {
             "content": {
@@ -3797,17 +4476,27 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "finding_merged (body names survivor_id) or invalid_transition"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           },
           "503": {
             "content": {
@@ -3817,7 +4506,7 @@
                 }
               }
             },
-            "description": "Service Unavailable"
+            "description": "lock_timeout (retryable): the finding is locked by another change"
           }
         },
         "summary": "Revoke",
@@ -3886,17 +4575,57 @@
                 }
               }
             },
-            "description": "finding_merged, Location is survivor"
+            "description": "finding_merged: the Location header and survivor_id name the survivor"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "not_found: finding missing or not scored yet"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "Get Score",
@@ -3959,17 +4688,57 @@
                 }
               }
             },
-            "description": "finding_merged, Location is survivor"
+            "description": "finding_merged: the Location header and survivor_id name the survivor"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "not_found: no finding with this id"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "List Verifications",
@@ -3978,7 +4747,7 @@
         ]
       },
       "post": {
-        "description": "409 error codes: finding_merged (names survivor_id), scan_in_progress (retryable), presence_on_digest, presence_in_later_release, coverage_incomplete, release_not_eligible, verifier_is_assignee, invalid_transition.",
+        "description": "Verify a fixed finding against one release and its artifact digest.",
         "operationId": "verify_findings__finding_id__verifications_post",
         "parameters": [
           {
@@ -4029,6 +4798,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: role below analyst, or admin_override without the admin role"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -4037,7 +4826,7 @@
                 }
               }
             },
-            "description": "Not Found"
+            "description": "not_found: finding missing, or the release is not on the finding's asset"
           },
           "409": {
             "content": {
@@ -4047,17 +4836,27 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "ADR-003 recheck, first failing check wins: finding_merged (body names survivor_id), scan_in_progress (retryable, body lists scan_ids), presence_on_digest, presence_in_later_release, invalid_transition, coverage_incomplete, release_not_eligible, verifier_is_assignee"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error, or justification_required for admin_override"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           },
           "503": {
             "content": {
@@ -4067,7 +4866,7 @@
                 }
               }
             },
-            "description": "Service Unavailable"
+            "description": "lock_timeout (retryable): the finding is locked by another change"
           }
         },
         "summary": "Verify",
@@ -4169,15 +4968,45 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "Release Report",
@@ -4271,16 +5100,6 @@
             },
             "description": "Successful Response"
           },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
           "401": {
             "content": {
               "application/json": {
@@ -4289,7 +5108,7 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
           },
           "403": {
             "content": {
@@ -4299,7 +5118,7 @@
                 }
               }
             },
-            "description": "Forbidden"
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
           },
           "404": {
             "content": {
@@ -4309,7 +5128,7 @@
                 }
               }
             },
-            "description": "Not Found"
+            "description": "not_found: asset does not exist"
           },
           "409": {
             "content": {
@@ -4319,7 +5138,7 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "digest_mismatch: the release already has a different artifact digest"
           },
           "413": {
             "content": {
@@ -4329,7 +5148,7 @@
                 }
               }
             },
-            "description": "Request Entity Too Large"
+            "description": "payload_too_large: body exceeds UPLOAD_MAX_BYTES, declared or as received"
           },
           "415": {
             "content": {
@@ -4339,7 +5158,7 @@
                 }
               }
             },
-            "description": "Unsupported Media Type"
+            "description": "unsupported_media_type: not application/json, or compressed content"
           },
           "422": {
             "content": {
@@ -4349,7 +5168,7 @@
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "validation_error, invalid_report, digest_conflict or digest_required"
           },
           "429": {
             "content": {
@@ -4359,17 +5178,7 @@
                 }
               }
             },
-            "description": "Too Many Requests"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "Service Unavailable"
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "Upload a Trivy, OSV-Scanner or CycloneDX JSON report as the raw request body",
@@ -4420,16 +5229,6 @@
             },
             "description": "Successful Response"
           },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
           "401": {
             "content": {
               "application/json": {
@@ -4438,7 +5237,7 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
           },
           "403": {
             "content": {
@@ -4448,7 +5247,17 @@
                 }
               }
             },
-            "description": "Forbidden"
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "not_found: no scan with this id"
           },
           "422": {
             "content": {
@@ -4458,7 +5267,7 @@
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "validation_error: a parameter or the body failed validation"
           },
           "429": {
             "content": {
@@ -4468,7 +5277,7 @@
                 }
               }
             },
-            "description": "Too Many Requests"
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "Get Scan",
@@ -4529,6 +5338,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -4537,7 +5366,7 @@
                 }
               }
             },
-            "description": "Not Found"
+            "description": "not_found: no scan with this id"
           },
           "409": {
             "content": {
@@ -4547,19 +5376,9 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "invalid_state: the scan is not pending or applying"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "503": {
             "content": {
               "application/json": {
                 "schema": {
@@ -4567,7 +5386,17 @@
                 }
               }
             },
-            "description": "Service Unavailable"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "Abandon Scan",
@@ -4608,7 +5437,7 @@
             },
             "description": "Successful Response"
           },
-          "404": {
+          "401": {
             "content": {
               "application/json": {
                 "schema": {
@@ -4616,9 +5445,9 @@
                 }
               }
             },
-            "description": "Not Found"
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
           },
-          "409": {
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -4626,19 +5455,19 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error: a parameter or the body failed validation"
           },
-          "503": {
+          "429": {
             "content": {
               "application/json": {
                 "schema": {
@@ -4646,7 +5475,7 @@
                 }
               }
             },
-            "description": "Service Unavailable"
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "Start Score Job",
@@ -4697,15 +5526,45 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "unauthorized: missing, unknown, expired or revoked API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "forbidden: the key's role is below the route's minimum (docs/rbac.md)"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "validation_error: a parameter or the body failed validation"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "rate_limited (retryable): wait for the Retry-After header"
           }
         },
         "summary": "Get Score Job",

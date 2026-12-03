@@ -61,7 +61,7 @@ class AssetOut(AssetIn):
 class ReleaseIn(In):
     name: Name
     artifact_digest: Digest | None = None
-    sequence: int | None = Field(default=None, ge=0)
+    sequence: int | None = Field(default=None, ge=0, le=2_147_483_647)
 
 
 class ReleaseOut(BaseModel):
@@ -266,10 +266,13 @@ class ApiKeyIn(In):
 
 class ApiKeyOut(BaseModel):
     id: uuid.UUID
+    user_id: uuid.UUID
     prefix: str
     role: Role
     created_at: datetime
     expires_at: datetime | None
+    revoked_at: datetime | None
+    rotated_from_id: uuid.UUID | None
 
 
 class ApiKeyCreatedOut(ApiKeyOut):
