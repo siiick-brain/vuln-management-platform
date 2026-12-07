@@ -1,0 +1,10 @@
+-- Q2: GET /findings?status=open&asset_id=e1d08bc2-61a9-495f-af1e-9afec02499f3&min_score=70&sort=-score&limit=50&cursor=eyJmIjp7ImFzc2V0IjoiZTFkMDhiYzItNjFhOS00OTVmLWFmMWUtOWFmZWMwMjQ5OWYzIiwibWluIjo3MC4wLCJzdGF0dXMiOiJvcGVuIn0sImkiOiJlZDMxZTMzYy1mNDFlLTQxMGEtOWI0My00M2M3OWEyM2ZkNzAiLCJzIjo5NTg2fQ.WULdUBqrMlHYErzAxtEaOw
+Limit  (cost=0.42..215.93 rows=51 width=609) (actual time=0.046..0.075 rows=51 loops=1)
+  Buffers: shared hit=99
+  ->  Index Scan using ix_findings_open_asset_score on findings  (cost=0.42..1449.79 rows=343 width=609) (actual time=0.045..0.071 rows=51 loops=1)
+        Index Cond: ((asset_id = 'e1d08bc2-61a9-495f-af1e-9afec02499f3'::uuid) AND (score_bp >= 7000))
+        Filter: ((score_bp < 9586) OR ((score_bp = 9586) AND (id > 'ed31e33c-f41e-410a-9b43-43c79a23fd70'::uuid)))
+        Rows Removed by Filter: 50
+        Buffers: shared hit=99
+Planning Time: 0.139 ms
+Execution Time: 0.091 ms

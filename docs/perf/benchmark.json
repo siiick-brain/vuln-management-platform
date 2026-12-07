@@ -1,0 +1,36 @@
+{
+  "measured_at": "2026-12-07T13:46:18.833391+00:00",
+  "method": {
+    "clients": 10,
+    "warmup_requests": 100,
+    "timed_requests": 1000,
+    "api_workers": 4,
+    "pagination": "keyset on (score, id)",
+    "q2_asset_id": "e1d08bc2-61a9-495f-af1e-9afec02499f3"
+  },
+  "environment": {
+    "postgresql": "PostgreSQL 16.16 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit",
+    "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+    "cpu_cores": 4,
+    "ram": "15.3 GiB",
+    "storage": "github-hosted-runner-disk",
+    "python": "3.12.16",
+    "findings": 1000000,
+    "note": "client, API and PostgreSQL share this host"
+  },
+  "results": {
+    "Q1": {
+      "requests": 1000,
+      "p50_ms": 213.16,
+      "p95_ms": 430.44,
+      "p99_ms": 486.43
+    },
+    "Q2": {
+      "requests": 1000,
+      "p50_ms": 211.94,
+      "p95_ms": 431.88,
+      "p99_ms": 481.68
+    }
+  },
+  "target_p95_ms": 300
+}
