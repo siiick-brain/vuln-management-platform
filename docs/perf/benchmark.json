@@ -1,5 +1,5 @@
 {
-  "measured_at": "2026-12-07T13:46:18.833391+00:00",
+  "measured_at": "2026-12-14T19:38:12.544100+00:00",
   "method": {
     "clients": 10,
     "warmup_requests": 100,
@@ -10,9 +10,9 @@
   },
   "environment": {
     "postgresql": "PostgreSQL 16.16 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit",
-    "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+    "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
     "cpu_cores": 4,
-    "ram": "15.3 GiB",
+    "ram": "15.6 GiB",
     "storage": "github-hosted-runner-disk",
     "python": "3.12.16",
     "findings": 1000000,
@@ -21,15 +21,15 @@
   "results": {
     "Q1": {
       "requests": 1000,
-      "p50_ms": 213.16,
-      "p95_ms": 430.44,
-      "p99_ms": 486.43
+      "p50_ms": 306.0,
+      "p95_ms": 580.62,
+      "p99_ms": 664.52
     },
     "Q2": {
       "requests": 1000,
-      "p50_ms": 211.94,
-      "p95_ms": 431.88,
-      "p99_ms": 481.68
+      "p50_ms": 305.58,
+      "p95_ms": 571.32,
+      "p99_ms": 655.55
     }
   },
   "target_p95_ms": 300

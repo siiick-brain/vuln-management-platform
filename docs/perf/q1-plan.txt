@@ -1,7 +1,7 @@
 -- Q1: GET /findings?limit=50
-Limit  (cost=0.42..6.84 rows=51 width=609) (actual time=0.017..0.055 rows=51 loops=1)
+Limit  (cost=0.42..6.84 rows=51 width=609) (actual time=0.022..0.075 rows=51 loops=1)
   Buffers: shared hit=54
-  ->  Index Scan using ix_findings_score_id on findings  (cost=0.42..125776.26 rows=1000000 width=609) (actual time=0.016..0.051 rows=51 loops=1)
+  ->  Index Scan using ix_findings_score_id on findings  (cost=0.42..125774.70 rows=1000000 width=609) (actual time=0.021..0.071 rows=51 loops=1)
         Buffers: shared hit=54
-Planning Time: 0.050 ms
-Execution Time: 0.084 ms
+Planning Time: 0.081 ms
+Execution Time: 0.098 ms
